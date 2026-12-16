@@ -1,0 +1,686 @@
+
+import React, { useState } from "react";
+import ReactDOM from "react-dom/client";
+import "./style.css";
+
+const loadStatuses = [
+  "Yeni oluşturuldu",
+  "Taşıyıcı bekleniyor",
+  "Taşıyıcıya atandı",
+  "Yükleme bekleniyor",
+  "Yüklendi",
+  "Yolda",
+  "Gümrükte",
+  "Teslim edildi",
+  "Tamamlandı"
+];
+const menu = [
+  "Genel Bakış",
+  "Taşımalar",
+  "Taşıyıcı Firmalar",
+  "Sürücüler",
+  "Araçlar",
+  "Belgeler",
+  "Ödemeler",
+  "Ayarlar"
+];
+
+function App() {
+    const [editingId, setEditingId] = useState(null);
+const [viewingLoad, setViewingLoad] = useState(null);
+const [activePage, setActivePage] = useState("Genel Bakış");
+  const [showForm, setShowForm] = useState(false);
+
+  const [loads, setLoads] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("els_loads") || "[]");
+    } catch {
+      return [];
+    }
+  });
+    const [carriers, setCarriers] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("els_carriers") || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  const [form, setForm] = useState({
+    cargoType: "",
+    tonnage: "",
+    details: "",
+    pickup: "",
+    destination: "",
+    customs: "",
+    price: ""
+  });
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm(previous => ({ ...previous, [name]: value }));
+  }
+
+  function saveLoad(event) {
+    if (editingId !== null) {
+  const updatedLoads = loads.map(load =>
+    load.id === editingId
+      ? { ...load, ...form }
+      : load
+  );
+
+  setLoads(updatedLoads);
+  localStorage.setItem("els_loads", JSON.stringify(updatedLoads));
+  setEditingId(null);
+  setShowForm(false);
+  alert("Taşıma kaydı güncellendi.");
+  return;
+}
+    event.preventDefault();
+
+    const newLoad = {
+      ...form,
+      id: Date.now(),
+      status: "Yeni kayıt",
+      createdAt: new Date().toLocaleDateString("tr-TR")
+    };
+
+    const updatedLoads = [newLoad, ...loads];
+
+    setLoads(updatedLoads);
+    localStorage.setItem("els_loads", JSON.stringify(updatedLoads));
+
+    setForm({
+      cargoType: "",
+      tonnage: "",
+      details: "",
+      pickup: "",
+      destination: "",
+      customs: "",
+      price: ""
+    });
+
+    setShowForm(false);
+    alert("Taşıma kaydı oluşturuldu.");
+  }
+
+    function startEdit(load) {
+  setForm({
+    cargoType: load.cargoType || "",
+    tonnage: load.tonnage || "",
+    details: load.details || "",
+    pickup: load.pickup || "",
+    destination: load.destination || "",
+    customs: load.customs || "",
+    price: load.price || ""
+  });
+
+  setEditingId(load.id);
+  setShowForm(true);
+  setViewingLoad(null);
+}
+
+function deleteLoad(id) {
+  if (!window.confirm("Bu taşıma kaydını silmek istediğinize emin misiniz?")) {
+    return;
+  }
+
+  const updatedLoads = loads.filter(load => load.id !== id);
+
+  setLoads(updatedLoads);
+  localStorage.setItem("els_loads", JSON.stringify(updatedLoads));
+}
+
+function viewLoad(load) {
+  setViewingLoad(load);
+}
+
+function updateLoadStatus(id, status) {
+  const updatedLoads = loads.map(load =>
+    load.id === id ? { ...load, status } : load
+  );
+
+  setLoads(updatedLoads);
+  localStorage.setItem("els_loads", JSON.stringify(updatedLoads));
+
+  if (viewingLoad && viewingLoad.id === id) {
+    setViewingLoad({ ...viewingLoad, status });
+  }
+}
+
+function addCarrier(carrier) {
+  const updatedCarriers = [...carriers, {
+    ...carrier,
+    id: Date.now(),
+    status: "Beklemede",
+    createdAt: new Date().toLocaleDateString("tr-TR")
+  }];
+
+  setCarriers(updatedCarriers);
+  localStorage.setItem("els_carriers", JSON.stringify(updatedCarriers));
+}
+
+function approveCarrier(id) {
+  const updatedCarriers = carriers.map(carrier =>
+    carrier.id === id
+      ? { ...carrier, status: "Onaylandı" }
+      : carrier
+  );
+
+  setCarriers(updatedCarriers);
+  localStorage.setItem("els_carriers", JSON.stringify(updatedCarriers));
+
+  alert("Taşıyıcı firma onaylandı.");
+}
+
+const inputStyle = {
+
+
+    width: "100%",
+    padding: "12px",
+    border: "1px solid #d8deea",
+    borderRadius: "7px",
+    boxSizing: "border-box",
+    fontSize: "14px",
+    marginTop: "6px",
+    background: "white"
+  };
+
+  const labelStyle = {
+    display: "block",
+    fontSize: "13px",
+    fontWeight: "bold",
+    marginBottom: "15px"
+  };
+
+  const buttonStyle = {
+    background: "#2456a6",
+    color: "white",
+    border: 0,
+    padding: "13px 18px",
+    borderRadius: "7px",
+    cursor: "pointer"
+  };
+
+  return (
+    <div style={{
+      display: "flex",
+      minHeight: "100vh",
+      background: "#f3f5f9",
+      color: "#172033",
+      fontFamily: "Arial, sans-serif"
+    }}>
+
+      <aside style={{
+        width: "245px",
+        flexShrink: 0,
+        background: "#101b30",
+        color: "white",
+        padding: "25px 15px",
+        boxSizing: "border-box"
+      }}>
+        <h2 style={{ margin: "0 0 5px" }}>ELS</h2>
+
+        <div style={{
+          fontSize: "11px",
+          color: "#aab6ca",
+          marginBottom: "35px"
+        }}>
+          EUROPE LOGISTIC SERVICE
+        </div>
+
+        {menu.map(item => (
+          <button
+            key={item}
+            onClick={() => {
+              setActivePage(item);
+              setShowForm(false);
+            }}
+            style={{
+              display: "block",
+              width: "100%",
+              padding: "13px",
+              marginBottom: "6px",
+              border: 0,
+              borderRadius: "7px",
+              textAlign: "left",
+              color: "white",
+              cursor: "pointer",
+              background: activePage === item ? "#2456a6" : "transparent"
+            }}
+          >
+            {item}
+          </button>
+        ))}
+      </aside>
+
+      <main style={{
+        flex: 1,
+        padding: "30px",
+        minWidth: 0,
+        overflowX: "auto"
+      }}>
+        <h1 style={{ marginTop: 0 }}>{activePage}</h1>
+
+        <p style={{ color: "#68758a" }}>
+          ELS Logistics Yönetim Platformu
+        </p>
+
+        {activePage === "Taşımalar" ? (
+          <>
+            <div style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "12px",
+              margin: "25px 0"
+            }}>
+              <div>
+                <h2 style={{ margin: 0 }}>Taşıma Yönetimi</h2>
+                <p style={{ color: "#68758a" }}>
+                  Toplam kayıt: {loads.length}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowForm(!showForm)}
+                style={buttonStyle}
+              >
+                + Yeni Taşıma Oluştur
+              </button>
+            </div>
+
+            {showForm && (
+              <form
+                onSubmit={saveLoad}
+                style={{
+                  background: "white",
+                  padding: "22px",
+                  borderRadius: "12px",
+                  marginBottom: "25px"
+                }}
+              >
+                <h3>Yeni Taşıma Bilgileri</h3>
+
+                <div style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))",
+                  gap: "12px"
+                }}>
+                  <label style={labelStyle}>
+                    Yük türü
+                    <input
+                      name="cargoType"
+                      value={form.cargoType}
+                      onChange={updateField}
+                      required
+                      placeholder="Örn. Paletli ürün"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Tonaj
+                    <input
+                      name="tonnage"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.tonnage}
+                      onChange={updateField}
+                      required
+                      placeholder="Ton"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Yükleme adresi
+                    <input
+                      name="pickup"
+                      value={form.pickup}
+                      onChange={updateField}
+                      required
+                      placeholder="Şehir, ülke, adres"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Teslimat adresi
+                    <input
+                      name="destination"
+                      value={form.destination}
+                      onChange={updateField}
+                      required
+                      placeholder="Şehir, ülke, adres"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Varış gümrüğü
+                    <input
+                      name="customs"
+                      value={form.customs}
+                      onChange={updateField}
+                      required
+                      placeholder="Gümrük noktası"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Navlun bedeli (€)
+                    <input
+                      name="price"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.price}
+                      onChange={updateField}
+                      required
+                      placeholder="Euro"
+                      style={inputStyle}
+                    />
+                  </label>
+                </div>
+
+                <label style={labelStyle}>
+                  Yük detayları
+                  <textarea
+                    name="details"
+                    value={form.details}
+                    onChange={updateField}
+                    placeholder="Ürün açıklaması, palet sayısı ve diğer bilgiler"
+                    rows="4"
+                    style={inputStyle}
+                  />
+                </label>
+
+                <button type="submit" style={{
+                  ...buttonStyle,
+                  background: "#16834b"
+                }}>
+                  Taşımayı Kaydet
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  style={{
+                    marginLeft: "10px",
+                    padding: "13px 18px",
+                    border: "1px solid #ccd3df",
+                    borderRadius: "7px",
+                    background: "white",
+                    cursor: "pointer"
+                  }}
+                >
+                  İptal
+                </button>
+              </form>
+            )}
+
+            <section style={{
+              background: "white",
+              padding: "20px",
+              borderRadius: "12px",
+              overflowX: "auto"
+            }}>
+              <h3>Taşıma Kayıtları</h3>
+
+              {loads.length === 0 ? (
+                <p style={{ color: "#68758a" }}>
+                  Henüz taşıma kaydı bulunmuyor.
+                </p>
+              ) : (
+                loads.map(load => (
+                  <div
+                    key={load.id}
+                    style={{
+                      border: "1px solid #e1e6ef",
+                      borderRadius: "9px",
+                      padding: "16px",
+                      marginBottom: "12px"
+                    }}
+                  >
+                    <strong>{load.cargoType}</strong>
+<select
+  value={load.status || "Yeni kayıt"}
+  onChange={(event) => updateLoadStatus(load.id, event.target.value)}
+  style={{
+    float: "right",
+    padding: "5px",
+    border: "1px solid #d8deea",
+    borderRadius: "6px",
+    background: "white",
+    color: "#16834b",
+    fontSize: "12px"
+  }}
+>
+  {loadStatuses.map(status => (
+    <option key={status} value={status}>
+      {status}
+    </option>
+  ))}
+</select>
+                    
+    
+
+                    <p>Yükleme: {load.pickup}</p>
+                    <p>Teslimat: {load.destination}</p>
+                    <p>Varış gümrüğü: {load.customs}</p>
+                    <p>Tonaj: {load.tonnage} ton</p>
+                    <p>Navlun: {load.price} €</p>
+                    <p>Detay: {load.details || "Belirtilmedi"}</p>
+                    <small>{load.createdAt}</small>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "12px" }}>
+  <button onClick={() => viewLoad(load)} style={buttonStyle}>
+    Görüntüle
+  </button>
+
+  <button
+    onClick={() => startEdit(load)}
+    style={{ ...buttonStyle, background: "#d18a18" }}
+  >
+    Düzenle
+  </button>
+
+  <button
+    onClick={() => deleteLoad(load.id)}
+    style={{ ...buttonStyle, background: "#c0392b" }}
+  >
+    Sil
+  </button>
+</div>
+                  </div>
+                ))
+              )}
+            </section>
+            {viewingLoad && (
+  <div style={{
+    position: "fixed",
+    inset: 0,
+    background: "rgba(0,0,0,0.55)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "20px",
+    zIndex: 1000
+  }}>
+    <div style={{
+      background: "white",
+      padding: "25px",
+      borderRadius: "12px",
+      width: "100%",
+      maxWidth: "550px",
+      maxHeight: "85vh",
+      overflowY: "auto"
+    }}>
+      <h2>Taşıma Detayları</h2>
+      <p><strong>Yük türü:</strong> {viewingLoad.cargoType}</p>
+      <p><strong>Tonaj:</strong> {viewingLoad.tonnage} ton</p>
+      <p><strong>Yükleme:</strong> {viewingLoad.pickup}</p>
+      <p><strong>Teslimat:</strong> {viewingLoad.destination}</p>
+      <p><strong>Varış gümrüğü:</strong> {viewingLoad.customs}</p>
+      <p><strong>Navlun:</strong> {viewingLoad.price} €</p>
+      <p><strong>Yük detayları:</strong> {viewingLoad.details || "Belirtilmedi"}</p>
+      <p>
+  <strong>Durum:</strong>
+  <select
+    value={viewingLoad.status || "Yeni kayıt"}
+    onChange={(event) =>
+      updateLoadStatus(viewingLoad.id, event.target.value)
+    }
+    style={{
+      marginLeft: "10px",
+      padding: "6px",
+      border: "1px solid #d8deea",
+      borderRadius: "6px"
+    }}
+  >
+    {loadStatuses.map(status => (
+      <option key={status} value={status}>
+        {status}
+      </option>
+    ))}
+  </select>
+</p>
+      <p><strong>Oluşturulma:</strong> {viewingLoad.createdAt}</p>
+
+      <button
+        onClick={() => setViewingLoad(null)}
+        style={buttonStyle}
+      >
+        Kapat
+      </button>
+    </div>
+  </div>
+)}
+          </>
+        ) : activePage === "Genel Bakış" ? (
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))",
+            gap: "15px",
+            marginTop: "25px"
+          }}>
+            {[
+              ["Taşıma Kayıtları", loads.length],
+              ["Taşıyıcı Firmalar", carriers.filter(carrier => carrier.status === "Onaylandı").length],
+              ["Toplam Araç", "0"],
+              ["Bekleyen İşlemler", "0"]
+            ].map(([label, value]) => (
+              <div key={label} style={{
+                background: "white",
+                padding: "22px",
+                borderRadius: "12px"
+              }}>
+                <div style={{ fontSize: "13px", color: "#68758a" }}>
+                  {label}
+                </div>
+                <h2>{value}</h2>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <section style={{
+            background: "white",
+            padding: "22px",
+            borderRadius: "12px",
+            marginTop: "25px"
+          }}>
+            <h3>{activePage}</h3>
+            {activePage === "Taşıyıcı Firmalar" && (
+  <div style={{ marginTop: "20px" }}>
+    <h2>Yeni Taşıyıcı Firma Başvurusu</h2>
+
+    <form onSubmit={(event) => {
+      event.preventDefault();
+
+      const formData = new FormData(event.currentTarget);
+
+      addCarrier({
+        companyName: formData.get("companyName"),
+        contactName: formData.get("contactName"),
+        phone: formData.get("phone"),
+        email: formData.get("email"),
+        vehiclePlate: formData.get("vehiclePlate"),
+        vehicleCount: formData.get("vehicleCount")
+      });
+
+      event.currentTarget.reset();
+      alert("Firma başvurusu kaydedildi.");
+    }}>
+      <label style={labelStyle}>Firma adı</label>
+      <input name="companyName" required style={inputStyle} />
+
+      <label style={labelStyle}>Yetkili kişi</label>
+      <input name="contactName" required style={inputStyle} />
+
+      <label style={labelStyle}>Telefon</label>
+      <input name="phone" required style={inputStyle} />
+
+      <label style={labelStyle}>E-posta</label>
+      <input name="email" type="email" style={inputStyle} />
+
+      <label style={labelStyle}>Araç plakası</label>
+      <input name="vehiclePlate" required style={inputStyle} />
+
+      <label style={labelStyle}>Araç sayısı (en fazla 3)</label>
+      <input name="vehicleCount" type="number" min="1" max="3" required style={inputStyle} />
+
+      <button type="submit" style={{ ...buttonStyle, marginTop: "15px" }}>
+        Başvuruyu Kaydet
+      </button>
+    </form>
+
+      <h2 style={{ marginTop: "30px" }}>Firma Başvuruları</h2>
+     {carriers.length === 0 ? (
+  <p>Henüz firma başvurusu yok.</p>
+) : (
+  carriers.map(carrier => (
+    <div key={carrier.id} style={{
+      background: "#f7f9fc",
+      padding: "15px",
+      borderRadius: "10px",
+      marginTop: "12px"
+    }}>
+      <strong>{carrier.companyName}</strong>
+      <p>Yetkili: {carrier.contactName}</p>
+      <p>Telefon: {carrier.phone}</p>
+      <p>E-posta: {carrier.email || "Belirtilmedi"}</p>
+      <p>Araç plakası: {carrier.vehiclePlate}</p>
+      <p>Araç sayısı: {carrier.vehicleCount}</p>
+      <p>Başvuru durumu: {carrier.status}</p>
+
+      {carrier.status === "Beklemede" && (
+        <button
+          type="button"
+          onClick={() => approveCarrier(carrier.id)}
+          style={{ ...buttonStyle, marginTop: "10px" }}
+        >
+          Onayla
+        </button>
+      )}
+    </div>
+  ))
+)}
+    <p>Firma başvuruları ve onay işlemleri burada yönetilecek.</p>
+      </div>
+      )}
+  
+
+            <p>
+              Bu bölümün işlevleri sonraki geliştirme aşamasında eklenecek.
+            </p>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
