@@ -1,50 +1,1178 @@
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  ScrollView,
+  Pressable,
+  RefreshControl,
+  Alert,
+  Modal,
+  TextInput,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
 
+type CompanyVehicle = {
+  id: string;
+  plate_number: string;
+  trailer_plate: string | null;
+  brand: string | null;
+  model: string | null;
+  capacity_tons: number | null;
+  registration_serial?: string | null;
+  manufacture_year?: number | null;
+};
+
+type CompanyDriver = {
+  profile_id: string;
+  full_name: string | null;
+  phone: string | null;
+  active: boolean;
+  is_available: boolean;
+  vehicle_id: string | null;
+  plate_number: string | null;
+  brand: string | null;
+  model: string | null;
+  capacity_tons: number | null;
+};
+
+type Offer = {
+  load_id: string;
+  load_number: string;
+  pickup_address: string;
+  delivery_address: string;
+  cargo_type: string | null;
+  cargo_description: string | null;
+  tonnage: number | null;
+  pickup_at: string | null;
+  customs_location: string | null;
+  agreed_price: number;
+  currency: string;
+  offer_status: string;
+  response_deadline: string | null;
+  created_at: string;
+};
+
 export default function CarrierScreen() {
- const router = useRouter();
- const [checking, setChecking] = useState(true);
+  const router = useRouter();
 
- useEffect(() => {
-  let active = true;
-  (async () => {
-   try {
+  const [checking, setChecking] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [submittingId, setSubmittingId] = useState('');
+  const [rejectingOffer, setRejectingOffer] = useState<Offer | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicle[]>([]);
+  const [selectedVehicleId, setSelectedVehicleId] = useState('');
+  const [companyDrivers, setCompanyDrivers] = useState<CompanyDriver[]>([]);
+  const [driversLoading, setDriversLoading] = useState(false);
+  const [assigningDriverId, setAssigningDriverId] = useState<string | null>(null);
+  const [driverName, setDriverName] = useState('');
+const [driverEmail, setDriverEmail] = useState('');
+const [driverPhone, setDriverPhone] = useState('');
+const [driverInviteLoading, setDriverInviteLoading] = useState(false);
+const [driverInviteToken, setDriverInviteToken] = useState('');
+  const [vehicleFormVisible, setVehicleFormVisible] = useState(false);
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
+  const [vehicleSaving, setVehicleSaving] = useState(false);
+  const [vehiclePlate, setVehiclePlate] = useState('');
+  const [vehicleTrailerPlate, setVehicleTrailerPlate] = useState('');
+  const [vehicleBrand, setVehicleBrand] = useState('');
+  const [vehicleModel, setVehicleModel] = useState('');
+  const [vehicleSerial, setVehicleSerial] = useState('');
+  const [vehicleYear, setVehicleYear] = useState('');
+  const [vehicleCapacity, setVehicleCapacity] = useState('');
+
+  async function loadCompanyVehicles(companyId: string | null) {
+    if (!companyId) return;
+
+    const { data, error: vehicleError } = await supabase
+      .from('vehicles')
+      .select('id, plate_number, trailer_plate, brand, model, capacity_tons, registration_serial, manufacture_year')
+      .eq('company_id', companyId)
+      .eq('active', true)
+      .order('created_at', { ascending: false });
+
+    if (vehicleError) {
+      setError('Firma araçları yüklenemedi: ' + vehicleError.message);
+      return;
+    }
+
+    const vehicles = (data || []) as CompanyVehicle[];
+    setCompanyVehicles(vehicles);
+
+    if (vehicles.length === 1) {
+      setSelectedVehicleId(vehicles[0].id);
+    }
+  }
+
+  async function loadCompanyDrivers() {
+    setDriversLoading(true);
+
+    const { data, error: driversError } = await supabase.rpc(
+      'get_my_company_drivers'
+    );
+
+    if (driversError) {
+      setError('Sürücü listesi yüklenemedi: ' + driversError.message);
+    } else {
+      setCompanyDrivers((data || []) as CompanyDriver[]);
+    }
+
+    setDriversLoading(false);
+  }
+
+  async function assignVehicleToDriver(
+    driver: CompanyDriver,
+    vehicleId: string | null
+  ) {
+    setAssigningDriverId(driver.profile_id);
+    setError('');
+    setNotice('');
+
+    const { data, error: assignmentError } = await supabase.rpc(
+      'assign_my_company_driver_vehicle',
+      {
+        p_driver_profile_id: driver.profile_id,
+        p_vehicle_id: vehicleId,
+      }
+    );
+
+    if (assignmentError) {
+      setError('Araç ataması yapılamadı: ' + assignmentError.message);
+    } else if (data?.success) {
+      setNotice(
+        vehicleId
+          ? 'Araç sürücüye başarıyla atandı.'
+          : 'Sürücünün araç ataması kaldırıldı.'
+      );
+      await loadCompanyDrivers();
+    } else {
+      setError('Araç atama işlemi doğrulanamadı.');
+    }
+
+    setAssigningDriverId(null);
+  }
+
+  async function loadOffers() {
+    setLoading(true);
+    setError('');
+
+    const { data, error: rpcError } = await supabase.rpc(
+      'get_carrier_load_offers'
+    );
+
+    if (rpcError) {
+      setError('Teklifler yüklenemedi: ' + rpcError.message);
+    } else {
+      setOffers((data || []) as Offer[]);
+    }
+
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    let active = true;
+
+    async function verifyAccount() {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+
+        if (!user) {
+          router.replace('/' as never);
+          return;
+        }
+
+        const profile = await getUserProfile(user.id);
+
+        if (profile.role !== 'carrier') {
+          await supabase.auth.signOut();
+          router.replace('/' as never);
+          return;
+        }
+
+        if (active) {
+          await loadCompanyVehicles(profile.company_id);
+          await loadCompanyDrivers();
+          await loadOffers();
+        }
+      } catch {
+        await supabase.auth.signOut();
+        router.replace('/' as never);
+      } finally {
+        if (active) setChecking(false);
+      }
+    }
+
+    void verifyAccount();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function respondToOffer(
+    offer: Offer,
+    accept: boolean,
+    reason: string | null = null
+  ) {
+    setSubmittingId(offer.load_id);
+    setError('');
+    setNotice('');
+
+    const { error: rpcError } = await supabase.rpc(
+      'respond_to_carrier_offer',
+      {
+        p_load_id: offer.load_id,
+        p_accept: accept,
+        p_rejection_reason: reason,
+      }
+    );
+
+    if (rpcError) {
+      setError('İşlem gerçekleştirilemedi: ' + rpcError.message);
+    } else {
+      setNotice(
+        accept
+          ? `${offer.load_number} numaralı yük kabul edildi.`
+          : `${offer.load_number} numaralı yük reddedildi.`
+      );
+
+      setRejectingOffer(null);
+      setRejectionReason('');
+      await loadOffers();
+    }
+
+    setSubmittingId('');
+  }
+
+  function confirmAccept(offer: Offer) {
+    Alert.alert(
+      'Yük teklifini kabul et',
+      `${offer.load_number} numaralı yükü ${offer.agreed_price} ${offer.currency} fiyatla kabul etmek istiyor musunuz?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Kabul et',
+          onPress: () => {
+            void respondToOffer(offer, true);
+          },
+        },
+      ]
+    );
+  }
+
+  function submitRejection() {
+    if (!rejectingOffer) return;
+
+    if (rejectionReason.trim().length < 3) {
+      Alert.alert('Eksik bilgi', 'Lütfen en az 3 karakterlik ret nedeni yazın.');
+      return;
+    }
+
+    void respondToOffer(
+      rejectingOffer,
+      false,
+      rejectionReason.trim()
+    );
+  }
+
+  async function createDriverInvite() {
+    if (
+      driverName.trim().length < 2 ||
+      !driverEmail.includes('@')
+    ) {
+      Alert.alert('Eksik bilgi', 'Sürücü adı ve geçerli e-posta adresi gerekli.');
+      return;
+    }
+
+    setDriverInviteLoading(true);
+    setError('');
+    setNotice('');
+    setDriverInviteToken('');
+
+    const { data, error: rpcError } = await supabase.rpc(
+      'create_driver_invitation',
+      {
+        p_email: driverEmail.trim().toLowerCase(),
+        p_full_name: driverName.trim(),
+        p_phone: driverPhone.trim() || null,
+        p_vehicle_id: selectedVehicleId || null,
+      }
+    );
+
+    setDriverInviteLoading(false);
+
+    if (rpcError) {
+      setError('Davet oluşturulamadı: ' + rpcError.message);
+      return;
+    }
+
+    const invitation = Array.isArray(data) ? data[0] : data;
+
+    if (!invitation?.invitation_token) {
+      setError('Davet oluşturuldu ancak davet kodu alınamadı.');
+      return;
+    }
+
+    setDriverInviteToken(invitation.invitation_token);
+    setNotice('Sürücü daveti oluşturuldu. Kodu sürücüyle paylaşın.');
+    await loadCompanyDrivers();
+  }
+
+  function startEditVehicle(vehicle: CompanyVehicle) {
+    setEditingVehicleId(vehicle.id);
+    setVehiclePlate(vehicle.plate_number);
+    setVehicleTrailerPlate(vehicle.trailer_plate || '');
+    setVehicleBrand(vehicle.brand || '');
+    setVehicleModel(vehicle.model || '');
+    setVehicleSerial(vehicle.registration_serial || '');
+    setVehicleYear(vehicle.manufacture_year?.toString() || '');
+    setVehicleCapacity(vehicle.capacity_tons?.toString() || '');
+    setVehicleFormVisible(true);
+  }
+
+  function confirmDeactivateVehicle(vehicle: CompanyVehicle) {
+    Alert.alert(
+      'Aracı pasifleştir',
+      `${vehicle.plate_number} plakalı araç pasifleştirilecek. Geçmiş taşıma kayıtları korunacaktır.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Pasifleştir',
+          style: 'destructive',
+          onPress: () => void deactivateCompanyVehicle(vehicle),
+        },
+      ]
+    );
+  }
+
+  async function deactivateCompanyVehicle(vehicle: CompanyVehicle) {
+    setVehicleSaving(true);
+    setError('');
+    setNotice('');
+
     const { data: { user } } = await supabase.auth.getUser();
-    if (user === null) {
-     router.replace('/' as never);
-     return;
-    }
-    const profile = await getUserProfile(user.id);
-    if (profile.role !== 'carrier') {
-     await supabase.auth.signOut();
-     router.replace('/' as never);
-     return;
-    }
-   } catch {
-    await supabase.auth.signOut();
-    router.replace('/' as never);
-   } finally {
-    if (active) setChecking(false);
-   }
-  })();
-  return () => { active = false; };
- }, []);
 
- if (checking) return <View style={s.container}><ActivityIndicator size='large' color='#D9A441' /></View>;
+    if (!user) {
+      setVehicleSaving(false);
+      setError('Oturum bulunamadı. Yeniden giriş yapın.');
+      return;
+    }
 
- return <View style={s.container}>
-  <Text style={s.title}>LUNARIS GROUP</Text>
-  <Text style={s.subtitle}>TAŞIYICI FİRMA PANELİ</Text>
-  <Text style={s.info}>Yük teklifleri, araçlar, sürücüler ve operasyonlar</Text>
- </View>;
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('company_id, role, active')
+      .eq('id', user.id)
+      .single();
+
+    if (profileError || !profile?.company_id || profile.role !== 'carrier' || !profile.active) {
+      setVehicleSaving(false);
+      setError('Aktif taşıyıcı firma bilgisi doğrulanamadı.');
+      return;
+    }
+
+    const { error: updateError } = await supabase
+      .from('vehicles')
+      .update({ active: false })
+      .eq('id', vehicle.id)
+      .eq('company_id', profile.company_id)
+      .is('assigned_driver_id', null);
+
+    setVehicleSaving(false);
+
+    if (updateError) {
+      setError('Araç pasifleştirilemedi: ' + updateError.message);
+      return;
+    }
+
+    if (selectedVehicleId === vehicle.id) {
+      setSelectedVehicleId('');
+    }
+
+    setNotice('Araç pasifleştirildi.');
+    await loadCompanyVehicles(profile.company_id);
+  }
+
+  async function createCompanyVehicle() {
+    const plate = vehiclePlate.trim().toUpperCase();
+    const capacity = Number(vehicleCapacity.replace(',', '.'));
+    const year = Number(vehicleYear);
+
+    if (!plate) {
+      Alert.alert('Eksik bilgi', 'Araç plakası zorunludur.');
+      return;
+    }
+
+    if (!vehicleCapacity || !Number.isFinite(capacity) || capacity <= 0) {
+      Alert.alert('Hatalı bilgi', 'Geçerli bir tonaj girin.');
+      return;
+    }
+
+    if (vehicleYear && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear())) {
+      Alert.alert('Hatalı bilgi', 'Geçerli bir üretim yılı girin.');
+      return;
+    }
+
+    setVehicleSaving(true);
+    setError('');
+    setNotice('');
+
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      setVehicleSaving(false);
+      setError('Oturum bulunamadı. Yeniden giriş yapın.');
+      return;
+    }
+
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('company_id, role, active')
+      .eq('id', user.id)
+      .single();
+
+    if (profileError || !profile?.company_id || profile.role !== 'carrier' || !profile.active) {
+      setVehicleSaving(false);
+      setError('Aktif taşıyıcı firma bilgisi doğrulanamadı.');
+      return;
+    }
+
+    const vehicleData = {
+      plate_number: plate,
+      trailer_plate: vehicleTrailerPlate.trim().toUpperCase() || null,
+      brand: vehicleBrand.trim() || null,
+      model: vehicleModel.trim() || null,
+      registration_serial: vehicleSerial.trim() || null,
+      manufacture_year: vehicleYear ? year : null,
+      capacity_tons: capacity,
+    };
+
+    const { error: saveError } = editingVehicleId
+      ? await supabase
+          .from('vehicles')
+          .update(vehicleData)
+          .eq('id', editingVehicleId)
+          .eq('company_id', profile.company_id)
+      : await supabase
+          .from('vehicles')
+          .insert({
+            ...vehicleData,
+            company_id: profile.company_id,
+            active: true,
+          });
+
+    setVehicleSaving(false);
+
+    if (saveError) {
+      setError('Araç kaydedilemedi: ' + saveError.message);
+      return;
+    }
+
+    const wasEditing = editingVehicleId !== null;
+    setEditingVehicleId(null);
+    setVehiclePlate('');
+    setVehicleTrailerPlate('');
+    setVehicleBrand('');
+    setVehicleModel('');
+    setVehicleSerial('');
+    setVehicleYear('');
+    setVehicleCapacity('');
+    setVehicleFormVisible(false);
+    setNotice(wasEditing ? 'Araç bilgileri güncellendi.' : 'Araç başarıyla eklendi.');
+    await loadCompanyVehicles(profile.company_id);
+  }
+
+  if (checking) {
+    return (
+      <View style={s.center}>
+        <ActivityIndicator size="large" color="#D9A441" />
+      </View>
+    );
+  }
+
+  const pendingOffers = offers.filter(
+    item => item.offer_status === 'pending'
+  );
+
+  const acceptedOffers = offers.filter(
+    item => item.offer_status === 'accepted'
+  );
+
+  return (
+    <View style={s.container}>
+      <View style={s.header}>
+        <Text style={s.brand}>LUNARIS GROUP</Text>
+        <Text style={s.headerTitle}>TAŞIYICI FİRMA PANELİ</Text>
+        <Text style={s.headerSub}>ELS LOGISTICS OPERASYON SİSTEMİ</Text>
+      </View>
+
+      <ScrollView
+        style={s.content}
+        contentContainerStyle={s.contentInner}
+        refreshControl={
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={() => void loadOffers()}
+            tintColor="#D9A441"
+          />
+        }
+      >
+        <View style={s.summaryRow}>
+          <View style={s.summaryCard}>
+            <Text style={s.summaryNumber}>{pendingOffers.length}</Text>
+            <Text style={s.summaryLabel}>Bekleyen teklifler</Text>
+          </View>
+
+          <View style={s.summaryCard}>
+            <Text style={s.summaryNumber}>{acceptedOffers.length}</Text>
+            <Text style={s.summaryLabel}>Kabul edilenler</Text>
+          </View>
+        </View>
+
+<View style={s.offerCard}>
+  <View style={s.sectionHeader}>
+    <Text style={s.sectionTitle}>FİRMA ARAÇLARIM</Text>
+    <Pressable onPress={() => {
+      setVehicleFormVisible(!vehicleFormVisible);
+      setEditingVehicleId(null);
+      setVehiclePlate('');
+      setVehicleTrailerPlate('');
+      setVehicleBrand('');
+      setVehicleModel('');
+      setVehicleSerial('');
+      setVehicleYear('');
+      setVehicleCapacity('');
+    }}>
+      <Text style={s.refreshText}>
+        {vehicleFormVisible ? 'Vazgeç' : '+ ARAÇ EKLE'}
+      </Text>
+    </Pressable>
+  </View>
+
+  {vehicleFormVisible && (
+    <View>
+      <TextInput value={vehiclePlate} onChangeText={setVehiclePlate} placeholder="Araç plakası *" autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleTrailerPlate} onChangeText={setVehicleTrailerPlate} placeholder="Dorse plakası" autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleBrand} onChangeText={setVehicleBrand} placeholder="Marka" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleModel} onChangeText={setVehicleModel} placeholder="Model" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleSerial} onChangeText={setVehicleSerial} placeholder="Ruhsat seri numarası" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleYear} onChangeText={setVehicleYear} placeholder="Üretim yılı" keyboardType="number-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleCapacity} onChangeText={setVehicleCapacity} placeholder="Taşıma kapasitesi (ton) *" keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <Pressable style={s.acceptButton} disabled={vehicleSaving} onPress={() => void createCompanyVehicle()}>
+        {vehicleSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>{editingVehicleId ? 'ARACI GÜNCELLE' : 'ARACI KAYDET'}</Text>}
+      </Pressable>
+    </View>
+  )}
+
+  {companyVehicles.length === 0 ? (
+    <Text style={s.emptyText}>Henüz aktif aracınız bulunmuyor.</Text>
+  ) : (
+    companyVehicles.map(vehicle => (
+      <View key={vehicle.id} style={s.driverCard}>
+        <Text style={s.vehicleOptionText}>{vehicle.plate_number}</Text>
+        <Text style={s.detail}>{vehicle.brand || ''} {vehicle.model || ''}</Text>
+        <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? '-'} ton</Text>
+        {!!vehicle.trailer_plate && <Text style={s.detail}>Dorse: {vehicle.trailer_plate}</Text>}
+        <Pressable
+          style={s.vehicleOption}
+          onPress={() => startEditVehicle(vehicle)}
+        >
+          <Text style={s.vehicleSelectedText}>ARACI DÜZENLE</Text>
+        </Pressable>
+        <Pressable
+          style={s.vehicleOption}
+          disabled={vehicleSaving}
+          onPress={() => confirmDeactivateVehicle(vehicle)}
+        >
+          <Text style={s.vehicleSelectedText}>ARACI PASİFLEŞTİR</Text>
+        </Pressable>
+      </View>
+    ))
+  )}
+</View>
+
+<View style={s.offerCard}>
+  <Text style={s.sectionTitle}>SÜRÜCÜ DAVET ET</Text>
+
+  <TextInput
+    value={driverName}
+    onChangeText={setDriverName}
+    placeholder="Sürücünün adı ve soyadı"
+    style={s.reasonInput}
+    placeholderTextColor="#8994A3"
+  />
+
+  <Text style={s.sectionTitle}>SÜRÜCÜYE ATANACAK ARAÇ</Text>
+  {companyVehicles.length === 0 ? (
+    <Text style={s.emptyText}>Aktif araç bulunamadı.</Text>
+  ) : (
+    companyVehicles.map(vehicle => (
+      <Pressable
+        key={vehicle.id}
+        style={[
+          s.vehicleOption,
+          selectedVehicleId === vehicle.id && s.vehicleOptionSelected,
+        ]}
+        onPress={() => setSelectedVehicleId(vehicle.id)}
+      >
+        <Text style={s.vehicleOptionText}>
+          {vehicle.plate_number} · {vehicle.brand || ''} {vehicle.model || ''}
+        </Text>
+        <Text style={s.vehicleOptionSub}>
+          {vehicle.capacity_tons ?? '-'} ton
+          {vehicle.trailer_plate ? ` · Dorse: ${vehicle.trailer_plate}` : ''}
+        </Text>
+        {selectedVehicleId === vehicle.id && (
+          <Text style={s.vehicleSelectedText}>SEÇİLDİ</Text>
+        )}
+      </Pressable>
+    ))
+  )}
+
+  <TextInput
+    value={driverEmail}
+    onChangeText={setDriverEmail}
+    placeholder="Sürücünün e-posta adresi"
+    keyboardType="email-address"
+    autoCapitalize="none"
+    style={s.reasonInput}
+    placeholderTextColor="#8994A3"
+  />
+
+  <TextInput
+    value={driverPhone}
+    onChangeText={setDriverPhone}
+    placeholder="Telefon (isteğe bağlı)"
+    keyboardType="phone-pad"
+    style={s.reasonInput}
+    placeholderTextColor="#8994A3"
+  />
+
+  <Pressable
+    style={s.acceptButton}
+    disabled={driverInviteLoading}
+    onPress={() => void createDriverInvite()}
+  >
+    {driverInviteLoading ? (
+      <ActivityIndicator color="#FFFFFF" />
+    ) : (
+      <Text style={s.buttonText}>SÜRÜCÜ DAVETİ OLUŞTUR</Text>
+    )}
+  </Pressable>
+
+  {!!driverInviteToken && (
+    <View style={s.emptyCard}>
+      <Text style={s.emptyTitle}>SÜRÜCÜ DAVET KODU</Text>
+      <Text selectable style={s.detail}>{driverInviteToken}</Text>
+      <Text style={s.infoText}>
+        Bu kodu sürücüye güvenli şekilde iletin. 7 gün geçerlidir.
+      </Text>
+    </View>
+  )}
+</View>
+
+        <View style={s.offerCard}>
+          <View style={s.sectionHeader}>
+            <Text style={s.sectionTitle}>SÜRÜCÜLERİM</Text>
+            <Pressable onPress={() => void loadCompanyDrivers()}>
+              <Text style={s.refreshText}>Yenile</Text>
+            </Pressable>
+          </View>
+
+          {driversLoading ? (
+            <ActivityIndicator size="small" color="#D9A441" />
+          ) : companyDrivers.length === 0 ? (
+            <Text style={s.emptyText}>
+              Henüz firmanıza kayıtlı sürücü bulunmuyor.
+            </Text>
+          ) : (
+            companyDrivers.map(driver => (
+              <View key={driver.profile_id} style={s.driverCard}>
+                <Text style={s.vehicleOptionText}>
+                  {driver.full_name || 'İsimsiz sürücü'}
+                </Text>
+                {!!driver.phone && (
+                  <Text style={s.detail}>Telefon: {driver.phone}</Text>
+                )}
+                <Text style={s.detail}>
+                  Araç: {driver.plate_number || 'Henüz atanmadı'}
+                </Text>
+                <Text style={s.driverStatus}>
+                  {driver.active
+                    ? driver.is_available
+                      ? 'AKTİF · MÜSAİT'
+                      : 'AKTİF · MÜSAİT DEĞİL'
+                    : 'PASİF'}
+                </Text>
+
+                {driver.active && (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={s.detail}>SÜRÜCÜYE ARAÇ ATA</Text>
+
+                    {companyVehicles.length === 0 ? (
+                      <Text style={s.emptyText}>
+                        Atanabilecek aktif araç bulunmuyor.
+                      </Text>
+                    ) : (
+                      companyVehicles.map(vehicle => (
+                        <Pressable
+                          key={vehicle.id}
+                          style={[
+                            s.vehicleOption,
+                            driver.vehicle_id === vehicle.id && s.vehicleOptionSelected,
+                          ]}
+                          disabled={assigningDriverId !== null}
+                          onPress={() =>
+                            void assignVehicleToDriver(driver, vehicle.id)
+                          }
+                        >
+                          <Text style={s.vehicleOptionText}>
+                            {vehicle.plate_number}
+                            {driver.vehicle_id === vehicle.id ? ' · ATANMIŞ' : ''}
+                          </Text>
+                          <Text style={s.vehicleOptionSub}>
+                            {[vehicle.brand, vehicle.model, vehicle.capacity_tons ? `${vehicle.capacity_tons} ton` : '']
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        </Pressable>
+                      ))
+                    )}
+
+                    {driver.vehicle_id && (
+                      <Pressable
+                        style={s.vehicleOption}
+                        disabled={assigningDriverId !== null}
+                        onPress={() =>
+                          void assignVehicleToDriver(driver, null)
+                        }
+                      >
+                        <Text style={s.vehicleOptionText}>
+                          ARAÇ ATAMASINI KALDIR
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    {assigningDriverId === driver.profile_id && (
+                      <ActivityIndicator color="#D9A441" />
+                    )}
+                  </View>
+                )}
+              </View>
+            ))
+          )}
+        </View>
+        {!!error && <Text style={s.error}>{error}</Text>}
+        {!!notice && <Text style={s.notice}>{notice}</Text>}
+
+        <View style={s.sectionHeader}>
+          <Text style={s.sectionTitle}>YENİ YÜK TEKLİFLERİ</Text>
+          <Pressable onPress={() => void loadOffers()}>
+            <Text style={s.refreshText}>Yenile</Text>
+          </Pressable>
+        </View>
+
+        {loading && offers.length === 0 ? (
+          <ActivityIndicator size="large" color="#D9A441" />
+        ) : pendingOffers.length === 0 ? (
+          <View style={s.emptyCard}>
+            <Text style={s.emptyTitle}>Bekleyen teklif yok</Text>
+            <Text style={s.emptyText}>
+              Firmanıza yeni bir yük teklifi gönderildiğinde burada görünecek.
+            </Text>
+          </View>
+        ) : (
+          pendingOffers.map(offer => (
+            <View key={offer.load_id} style={s.offerCard}>
+              <View style={s.offerTop}>
+                <Text style={s.loadNumber}>{offer.load_number}</Text>
+                <Text style={s.pendingBadge}>YANIT BEKLİYOR</Text>
+              </View>
+
+              <Text style={s.price}>
+                {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
+              </Text>
+              <Text style={s.priceLabel}>Teklif edilen navlun</Text>
+
+              <View style={s.line} />
+
+              <Text style={s.detailLabel}>YÜKLEME ADRESİ</Text>
+              <Text style={s.detail}>{offer.pickup_address}</Text>
+
+              <Text style={s.detailLabel}>TESLİMAT ADRESİ</Text>
+              <Text style={s.detail}>{offer.delivery_address}</Text>
+
+              {!!offer.customs_location && (
+                <>
+                  <Text style={s.detailLabel}>GÜMRÜK</Text>
+                  <Text style={s.detail}>{offer.customs_location}</Text>
+                </>
+              )}
+
+              {!!offer.cargo_type && (
+                <Text style={s.detail}>
+                  Yük türü: {offer.cargo_type}
+                </Text>
+              )}
+
+              {!!offer.cargo_description && (
+                <Text style={s.detail}>
+                  Açıklama: {offer.cargo_description}
+                </Text>
+              )}
+
+              {offer.tonnage !== null && (
+                <Text style={s.detail}>
+                  Tonaj: {offer.tonnage} ton
+                </Text>
+              )}
+
+              {!!offer.pickup_at && (
+                <Text style={s.detail}>
+                  Yükleme tarihi: {new Date(offer.pickup_at).toLocaleString('tr-TR')}
+                </Text>
+              )}
+
+              {!!offer.response_deadline && (
+                <Text style={s.deadline}>
+                  Son cevap: {new Date(offer.response_deadline).toLocaleString('tr-TR')}
+                </Text>
+              )}
+
+              <View style={s.buttonRow}>
+                <Pressable
+                  disabled={!!submittingId}
+                  style={[s.acceptButton, !!submittingId && s.disabled]}
+                  onPress={() => confirmAccept(offer)}
+                >
+                  {submittingId === offer.load_id ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={s.buttonText}>KABUL ET</Text>
+                  )}
+                </Pressable>
+
+                <Pressable
+                  disabled={!!submittingId}
+                  style={[s.rejectButton, !!submittingId && s.disabled]}
+                  onPress={() => {
+                    setRejectingOffer(offer);
+                    setRejectionReason('');
+                  }}
+                >
+                  <Text style={s.rejectButtonText}>REDDET</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))
+        )}
+
+        <Text style={s.sectionTitle}>KABUL EDİLEN YÜKLER</Text>
+
+        {acceptedOffers.length === 0 ? (
+          <View style={s.emptyCard}>
+            <Text style={s.emptyText}>
+              Henüz kabul edilmiş yük bulunmuyor.
+            </Text>
+          </View>
+        ) : (
+          acceptedOffers.map(offer => (
+            <View key={offer.load_id} style={s.acceptedCard}>
+              <View style={s.offerTop}>
+                <Text style={s.loadNumber}>{offer.load_number}</Text>
+                <Text style={s.acceptedBadge}>KABUL EDİLDİ</Text>
+              </View>
+              <Text style={s.price}>
+                {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
+              </Text>
+              <Text style={s.detail}>
+                {offer.pickup_address} → {offer.delivery_address}
+              </Text>
+              <Text style={s.infoText}>
+                Araç ve sürücü ataması yönetici tarafından yapılacaktır.
+              </Text>
+            </View>
+          ))
+        )}
+      </ScrollView>
+
+      <Modal
+        visible={rejectingOffer !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRejectingOffer(null)}
+      >
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>Teklifi reddet</Text>
+            <Text style={s.modalDescription}>
+              {rejectingOffer?.load_number} numaralı yük için ret nedenini yazın.
+            </Text>
+
+            <TextInput
+              value={rejectionReason}
+              onChangeText={setRejectionReason}
+              placeholder="Ret nedeniniz..."
+              placeholderTextColor="#8994A3"
+              multiline
+              style={s.reasonInput}
+              editable={!submittingId}
+            />
+
+            <View style={s.buttonRow}>
+              <Pressable
+                style={s.cancelButton}
+                onPress={() => setRejectingOffer(null)}
+              >
+                <Text style={s.cancelText}>VAZGEÇ</Text>
+              </Pressable>
+
+              <Pressable
+                style={s.rejectButton}
+                disabled={!!submittingId}
+                onPress={submitRejection}
+              >
+                <Text style={s.buttonText}>GÖNDER</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
 }
 
 const s = StyleSheet.create({
- container:{flex:1,backgroundColor:'#F3F6FA',alignItems:'center',justifyContent:'center',padding:24},
- title:{fontSize:27,fontWeight:'900',color:'#10243E'},
- subtitle:{fontSize:16,fontWeight:'800',color:'#D9A441',marginTop:12},
- info:{fontSize:15,color:'#68768A',marginTop:24,textAlign:'center'}
+  container: { flex: 1, backgroundColor: '#F3F6FA' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  header: {
+    backgroundColor: '#FFFFFF',
+    paddingTop: 48,
+    paddingBottom: 22,
+    paddingHorizontal: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E4E9F0',
+  },
+  brand: { fontSize: 23, fontWeight: '900', color: '#10243E' },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#D9A441',
+    marginTop: 9,
+  },
+  headerSub: { fontSize: 11, color: '#68768A', marginTop: 5 },
+  content: { flex: 1 },
+  contentInner: { padding: 16, paddingBottom: 40 },
+  summaryRow: { flexDirection: 'row', gap: 12, marginBottom: 22 },
+  summaryCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+  },
+  summaryNumber: { fontSize: 27, fontWeight: '900', color: '#10243E' },
+  summaryLabel: { fontSize: 12, color: '#68768A', marginTop: 5 },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#10243E',
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  refreshText: { color: '#B88627', fontWeight: '800' },
+  vehicleOption: {
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 9,
+    backgroundColor: '#F8FAFC',
+  },
+  vehicleOptionSelected: {
+    borderColor: '#D9A441',
+    borderWidth: 2,
+    backgroundColor: '#FFF9EC',
+  },
+  vehicleOptionText: {
+    color: '#10243E',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  vehicleOptionSub: {
+    color: '#68768A',
+    fontSize: 12,
+    marginTop: 5,
+  },
+  vehicleSelectedText: {
+    color: '#B88627',
+    fontSize: 10,
+    fontWeight: '900',
+    marginTop: 6,
+  },
+  emptyText: {
+    color: '#68768A',
+    fontSize: 12,
+    marginBottom: 12,
+  },
+  driverCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 10,
+  },
+  driverStatus: {
+    color: '#267044',
+    fontSize: 11,
+    fontWeight: '900',
+    marginTop: 8,
+  },
+  offerCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+  },
+  acceptedCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#D8E8DD',
+  },
+  offerTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  loadNumber: { fontSize: 16, fontWeight: '900', color: '#10243E' },
+  pendingBadge: {
+    color: '#9A6A13',
+    backgroundColor: '#FFF3D8',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  acceptedBadge: {
+    color: '#267044',
+    backgroundColor: '#E5F4EA',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  price: {
+    fontSize: 27,
+    fontWeight: '900',
+    color: '#10243E',
+    marginTop: 16,
+  },
+  priceLabel: { color: '#68768A', fontSize: 12, marginTop: 2 },
+  line: { height: 1, backgroundColor: '#E8ECF2', marginVertical: 15 },
+  detailLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#B88627',
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  detail: { color: '#34445A', fontSize: 13, lineHeight: 20, marginTop: 5 },
+  deadline: { color: '#A36D16', fontSize: 12, fontWeight: '700', marginTop: 12 },
+  buttonRow: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  acceptButton: {
+    flex: 1,
+    backgroundColor: '#10243E',
+    padding: 14,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rejectButton: {
+    flex: 1,
+    backgroundColor: '#B84040',
+    padding: 14,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 12 },
+  rejectButtonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 12 },
+  disabled: { opacity: 0.5 },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    padding: 20,
+    borderRadius: 12,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+  },
+  emptyTitle: { fontWeight: '800', color: '#10243E', fontSize: 15 },
+  infoText: { color: '#68768A', fontSize: 12, marginTop: 10 },
+  error: {
+    color: '#B42318',
+    backgroundColor: '#FEECEB',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 14,
+  },
+  notice: {
+    color: '#267044',
+    backgroundColor: '#E5F4EA',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 14,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    padding: 22,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 20,
+  },
+  modalTitle: { fontSize: 18, fontWeight: '900', color: '#10243E' },
+  modalDescription: { fontSize: 13, color: '#68768A', marginTop: 8 },
+  reasonInput: {
+    minHeight: 100,
+    borderWidth: 1,
+    borderColor: '#D8DEE8',
+    borderRadius: 9,
+    padding: 12,
+    marginTop: 16,
+    color: '#10243E',
+    textAlignVertical: 'top',
+  },
+  cancelButton: {
+    flex: 1,
+    backgroundColor: '#E9EDF3',
+    padding: 14,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  cancelText: { color: '#34445A', fontWeight: '900', fontSize: 12 },
 });

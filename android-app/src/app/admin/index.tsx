@@ -1,11 +1,70 @@
 import { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator, ScrollView,
-  Pressable, Alert, RefreshControl
+  Pressable, Alert, RefreshControl, TextInput
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+
+type AdminVehicle = {
+  id: string;
+  plate_number: string;
+  trailer_plate: string | null;
+  brand: string | null;
+  model: string | null;
+  manufacture_year: number | null;
+  capacity_tons: number | null;
+  active: boolean;
+  company_id: string | null;
+  assigned_driver_id: string | null;
+  company_name: string;
+  assigned_driver: string;
+};
+
+type AdminCompany = {
+  id: string;
+  owner_profile_id: string;
+  company_name: string;
+  company_email: string | null;
+  company_phone: string | null;
+  approval_status: string;
+  owner_name: string;
+  vehicle_count: number;
+  driver_count: number;
+};
+
+type AdminDriver = {
+  id: string;
+  profile_id: string;
+  full_name: string;
+  phone: string | null;
+  company_id: string | null;
+  company_name: string;
+  vehicle_id: string | null;
+  plate_number: string;
+  active: boolean;
+  is_available: boolean;
+  gps_sharing_enabled: boolean;
+};
+
+type AdminLoad = {
+  id: string;
+  load_number: string;
+  pickup_address: string;
+  delivery_address: string;
+  customs_location: string | null;
+  cargo_type: string | null;
+  cargo_description: string | null;
+  tonnage: number | null;
+  agreed_price: number;
+  currency: string;
+  status: string;
+  carrier_offer_status: string;
+  carrier_company_id: string | null;
+  carrier_company_name?: string;
+  created_at: string;
+};
 
 type Application = {
   id: string;
@@ -36,6 +95,25 @@ export default function AdminScreen() {
   const [checking, setChecking] = useState(true);
   const [activePage, setActivePage] = useState('Genel Bakış');
   const [applications, setApplications] = useState<Application[]>([]);
+  const [vehicles, setVehicles] = useState<AdminVehicle[]>([]);
+  const [drivers, setDrivers] = useState<AdminDriver[]>([]);
+  const [companies, setCompanies] = useState<AdminCompany[]>([]);
+  const [loads, setLoads] = useState<AdminLoad[]>([]);
+  const [assigningLoadId, setAssigningLoadId] = useState('');
+  const [selectedDriverId, setSelectedDriverId] = useState('');
+  const [selectedVehicleId, setSelectedVehicleId] = useState('');
+  const [showLoadForm, setShowLoadForm] = useState(false);
+  const [loadPickup, setLoadPickup] = useState('');
+  const [loadDelivery, setLoadDelivery] = useState('');
+  const [loadCustoms, setLoadCustoms] = useState('');
+  const [loadCargoType, setLoadCargoType] = useState('');
+  const [loadCargoDescription, setLoadCargoDescription] = useState('');
+  const [loadTonnage, setLoadTonnage] = useState('');
+  const [loadPrice, setLoadPrice] = useState('');
+  const [selectedCompanyId, setSelectedCompanyId] = useState('');
+  const approvedCompanies = companies.filter(company => company.approval_status === 'approved');
+
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -71,6 +149,133 @@ export default function AdminScreen() {
     return () => { active = false; };
   }, []);
 
+  async function loadLoads() {
+    setLoading(true);
+    setError('');
+
+    const { data, error: fetchError } = await supabase
+      .from('loads')
+      .select('id, load_number, pickup_address, delivery_address, customs_location, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
+      .order('created_at', { ascending: false });
+
+    if (fetchError) {
+      setError('Taşımalar yüklenemedi: ' + fetchError.message);
+    } else {
+      const { data: companyData, error: companyError } = await supabase
+        .from('carrier_companies')
+        .select('id, company_name');
+
+      if (companyError) {
+        setError('Firma bilgileri yüklenemedi: ' + companyError.message);
+      } else {
+        const companyNames = new Map(
+          (companyData || []).map(company => [company.id, company.company_name])
+        );
+
+        setLoads((data || []).map(load => ({
+          ...load,
+          carrier_company_name: load.carrier_company_id
+            ? companyNames.get(load.carrier_company_id) || 'Firma bulunamadı'
+            : 'Henüz firma atanmamış',
+        })) as AdminLoad[]);
+      }
+    }
+
+    setLoading(false);
+  }
+
+  async function assignLoad(loadId: string) {
+    if (!selectedDriverId || !selectedVehicleId) {
+      Alert.alert('Eksik seçim', 'Bir sürücü ve araç seçmelisiniz.');
+      return;
+    }
+
+    setLoading(true);
+    const { error: assignError } = await supabase.rpc('assign_load_to_driver', {
+      p_load_id: loadId,
+      p_driver_id: selectedDriverId,
+      p_vehicle_id: selectedVehicleId,
+    });
+    setLoading(false);
+
+    if (assignError) {
+      Alert.alert('Atama başarısız', assignError.message);
+      return;
+    }
+
+    setAssigningLoadId('');
+    setSelectedDriverId('');
+    setSelectedVehicleId('');
+    Alert.alert('Başarılı', 'Sürücü ve araç taşıma işlemine atandı.');
+    await loadLoads();
+    await loadDrivers();
+    await loadVehicles();
+  }
+
+  async function createLoad() {
+    if (!selectedCompanyId) {
+      Alert.alert('Firma seçilmedi', 'Teklif gönderilecek onaylı firmayı seçin.');
+      return;
+    }
+
+    if (!loadPickup.trim() || !loadDelivery.trim() || !loadPrice.trim()) {
+      Alert.alert('Eksik bilgi', 'Alış adresi, teslimat adresi ve navlun fiyatı zorunludur.');
+      return;
+    }
+
+    const price = Number(loadPrice.replace(',', '.'));
+    const tonnage = loadTonnage.trim()
+      ? Number(loadTonnage.replace(',', '.'))
+      : null;
+
+    if (!Number.isFinite(price) || price <= 0) {
+      Alert.alert('Hatalı fiyat', 'Navlun fiyatı sıfırdan büyük olmalıdır.');
+      return;
+    }
+
+    if (tonnage !== null && (!Number.isFinite(tonnage) || tonnage <= 0)) {
+      Alert.alert('Hatalı tonaj', 'Tonaj pozitif bir sayı olmalıdır.');
+      return;
+    }
+
+    setLoading(true);
+
+    const { error: offerError } = await supabase.rpc('create_carrier_load_offer', {
+      p_load_number: `LUN-${Date.now()}`,
+      p_carrier_company_id: selectedCompanyId,
+      p_pickup_address: loadPickup.trim(),
+      p_delivery_address: loadDelivery.trim(),
+      p_agreed_price: price,
+      p_carrier_offer_deadline: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      p_cargo_type: loadCargoType.trim() || null,
+      p_cargo_description: loadCargoDescription.trim() || null,
+      p_tonnage: tonnage,
+      p_pickup_at: null,
+      p_customs_location: loadCustoms.trim() || null,
+      p_currency: 'EUR',
+    });
+
+    setLoading(false);
+
+    if (offerError) {
+      Alert.alert('Teklif gönderilemedi', offerError.message);
+      return;
+    }
+
+    setShowLoadForm(false);
+    setSelectedCompanyId('');
+    setLoadPickup('');
+    setLoadDelivery('');
+    setLoadCustoms('');
+    setLoadCargoType('');
+    setLoadCargoDescription('');
+    setLoadTonnage('');
+    setLoadPrice('');
+
+    Alert.alert('Başarılı', 'Taşıma teklifi seçilen firmaya gönderildi.');
+    await loadLoads();
+  }
+
   async function loadApplications() {
     setLoading(true);
     setError('');
@@ -89,9 +294,145 @@ export default function AdminScreen() {
     setLoading(false);
   }
 
+  async function loadVehicles() {
+    setLoading(true);
+    setError('');
+
+    const [vehicleResult, companyResult, profileResult] = await Promise.all([
+      supabase.from('vehicles').select(
+        'id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, active, company_id, assigned_driver_id'
+      ).order('created_at', { ascending: false }),
+      supabase.from('carrier_companies').select('id, company_name'),
+      supabase.from('profiles').select('id, full_name'),
+    ]);
+
+    if (vehicleResult.error || companyResult.error || profileResult.error) {
+      setError(
+        'Araçlar yüklenemedi: ' +
+        (vehicleResult.error?.message || companyResult.error?.message || profileResult.error?.message)
+      );
+      setLoading(false);
+      return;
+    }
+
+    const companies = new Map(
+      (companyResult.data || []).map(item => [item.id, item.company_name])
+    );
+    const profiles = new Map(
+      (profileResult.data || []).map(item => [item.id, item.full_name])
+    );
+
+    setVehicles((vehicleResult.data || []).map(item => ({
+      ...item,
+      company_name: companies.get(item.company_id) || 'Firma bulunamadı',
+      assigned_driver: item.assigned_driver_id
+        ? profiles.get(item.assigned_driver_id) || 'Sürücü bulunamadı'
+        : 'Atanmamış',
+    })));
+
+    setLoading(false);
+  }
+
+  async function loadDrivers() {
+    setLoading(true);
+    setError('');
+
+    const [driverResult, profileResult, companyResult, vehicleResult] = await Promise.all([
+      supabase.from('drivers').select(
+        'id, profile_id, phone, vehicle_id, company_id, active, is_available, gps_sharing_enabled'
+      ).order('created_at', { ascending: false }),
+      supabase.from('profiles').select('id, full_name'),
+      supabase.from('carrier_companies').select('id, company_name'),
+      supabase.from('vehicles').select('id, plate_number'),
+    ]);
+
+    if (driverResult.error || profileResult.error || companyResult.error || vehicleResult.error) {
+      setError(
+        'Sürücüler yüklenemedi: ' +
+        (driverResult.error?.message || profileResult.error?.message ||
+         companyResult.error?.message || vehicleResult.error?.message)
+      );
+      setLoading(false);
+      return;
+    }
+
+    const profiles = new Map(
+      (profileResult.data || []).map(item => [item.id, item.full_name])
+    );
+    const companies = new Map(
+      (companyResult.data || []).map(item => [item.id, item.company_name])
+    );
+    const vehicles = new Map(
+      (vehicleResult.data || []).map(item => [item.id, item.plate_number])
+    );
+
+    setDrivers((driverResult.data || []).map(item => ({
+      ...item,
+      full_name: profiles.get(item.profile_id) || 'İsimsiz sürücü',
+      company_name: companies.get(item.company_id) || 'Firma bulunamadı',
+      plate_number: item.vehicle_id
+        ? vehicles.get(item.vehicle_id) || 'Araç bulunamadı'
+        : 'Araç atanmamış',
+    })));
+
+    setLoading(false);
+  }
+
+  async function loadCompanies() {
+    setLoading(true);
+    setError('');
+
+    const [companyResult, profileResult, vehicleResult, driverResult] = await Promise.all([
+      supabase.from('carrier_companies').select(
+        'id, owner_profile_id, company_name, company_email, company_phone, approval_status'
+      ).order('created_at', { ascending: false }),
+      supabase.from('profiles').select('id, full_name'),
+      supabase.from('vehicles').select('id, company_id'),
+      supabase.from('drivers').select('id, company_id, active'),
+    ]);
+
+    if (companyResult.error || profileResult.error || vehicleResult.error || driverResult.error) {
+      setError(
+        'Firmalar yüklenemedi: ' +
+        (companyResult.error?.message || profileResult.error?.message ||
+         vehicleResult.error?.message || driverResult.error?.message)
+      );
+      setLoading(false);
+      return;
+    }
+
+    const profiles = new Map(
+      (profileResult.data || []).map(item => [item.id, item.full_name])
+    );
+
+    setCompanies((companyResult.data || []).map(company => ({
+      ...company,
+      owner_name: profiles.get(company.owner_profile_id) || 'Firma sahibi bulunamadı',
+      vehicle_count: (vehicleResult.data || []).filter(
+        vehicle => vehicle.company_id === company.id
+      ).length,
+      driver_count: (driverResult.data || []).filter(
+        driver => driver.company_id === company.id && driver.active
+      ).length,
+    })));
+
+    setLoading(false);
+  }
+
   useEffect(() => {
-    if (activePage === 'Taşıyıcı Başvuruları') {
+    if (activePage === 'Taşımalar') {
+      loadLoads();
+      loadCompanies();
+      loadVehicles();
+      loadDrivers();
+    } else if (activePage === 'Taşıyıcı Başvuruları') {
       loadApplications();
+    } else if (activePage === 'Araçlar') {
+      loadVehicles();
+    } else if (activePage === 'Sürücüler') {
+      loadDrivers();
+    } else if (activePage === 'Taşıyıcı Firmalar') {
+      loadCompanies();
     }
   }, [activePage]);
 
@@ -182,7 +523,13 @@ export default function AdminScreen() {
         refreshControl={
           <RefreshControl
             refreshing={loading}
-            onRefresh={loadApplications}
+            onRefresh={() => {
+              if (activePage === 'Taşımalar') loadLoads();
+              else if (activePage === 'Taşıyıcı Başvuruları') loadApplications();
+              else if (activePage === 'Araçlar') loadVehicles();
+              else if (activePage === 'Sürücüler') loadDrivers();
+              else if (activePage === 'Taşıyıcı Firmalar') loadCompanies();
+            }}
             tintColor="#D9A441"
           />
         }
@@ -270,8 +617,251 @@ export default function AdminScreen() {
           </>
         )}
 
+        {activePage === 'Araçlar' && (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{vehicles.length}</Text>
+              <Text style={s.summaryLabel}>Kayıtlı araç</Text>
+            </View>
+
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            {loading && vehicles.length === 0 ? (
+              <ActivityIndicator size="large" color="#D9A441" />
+            ) : vehicles.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.description}>Henüz kayıtlı araç bulunmuyor.</Text>
+              </View>
+            ) : (
+              vehicles.map(vehicle => (
+                <View key={vehicle.id} style={s.card}>
+                  <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
+                  <Text style={s.detail}>Firma: {vehicle.company_name}</Text>
+                  <Text style={s.detail}>
+                    Dorse plakası: {vehicle.trailer_plate || 'Yok'}
+                  </Text>
+                  <Text style={s.detail}>
+                    Araç: {[vehicle.brand, vehicle.model].filter(Boolean).join(' ') || 'Belirtilmemiş'}
+                  </Text>
+                  <Text style={s.detail}>
+                    Üretim yılı: {vehicle.manufacture_year || 'Belirtilmemiş'}
+                  </Text>
+                  <Text style={s.detail}>
+                    Kapasite: {vehicle.capacity_tons ?? 'Belirtilmemiş'} ton
+                  </Text>
+                  <Text style={s.detail}>
+                    Sürücü: {vehicle.assigned_driver}
+                  </Text>
+                  <Text style={s.status}>
+                    Durum: {vehicle.active ? 'Aktif' : 'Pasif'}
+                  </Text>
+                </View>
+              ))
+            )}
+          </>
+        )}
+
+        {activePage === 'Sürücüler' && (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{drivers.length}</Text>
+              <Text style={s.summaryLabel}>Kayıtlı sürücü</Text>
+            </View>
+
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            {loading && drivers.length === 0 ? (
+              <ActivityIndicator size="large" color="#D9A441" />
+            ) : drivers.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.description}>Henüz kayıtlı sürücü bulunmuyor.</Text>
+              </View>
+            ) : (
+              drivers.map(driver => (
+                <View key={driver.id} style={s.card}>
+                  <Text style={s.cardTitle}>{driver.full_name}</Text>
+                  <Text style={s.detail}>Firma: {driver.company_name}</Text>
+                  <Text style={s.detail}>Telefon: {driver.phone || 'Belirtilmemiş'}</Text>
+                  <Text style={s.detail}>Araç plakası: {driver.plate_number}</Text>
+                  <Text style={s.status}>
+                    Durum: {driver.active ? 'Aktif' : 'Pasif'}
+                  </Text>
+                  <Text style={s.detail}>
+                    Müsaitlik: {driver.is_available ? 'Müsait' : 'Müsait değil'}
+                  </Text>
+                  <Text style={s.detail}>
+                    GPS paylaşımı: {driver.gps_sharing_enabled ? 'Açık' : 'Kapalı'}
+                  </Text>
+                </View>
+              ))
+            )}
+          </>
+        )}
+
+        {activePage === 'Taşımalar' && (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{loads.length}</Text>
+              <Text style={s.summaryLabel}>Toplam taşıma</Text>
+            </View>
+
+            <Pressable
+              style={s.primaryButton}
+              onPress={() => setShowLoadForm(!showLoadForm)}
+            >
+              <Text style={s.buttonText}>
+                {showLoadForm ? 'FORMU KAPAT' : '+ YENİ TAŞIMA OLUŞTUR'}
+              </Text>
+            </Pressable>
+
+            {showLoadForm && (
+              <View style={s.card}>
+                <Text style={s.cardTitle}>Yeni taşıma bilgileri</Text>
+
+                <Text style={s.sectionTitle}>Teklif gönderilecek firma *</Text>
+                {approvedCompanies.length === 0 ? (
+                  <Text style={s.error}>Henüz onaylanmış taşıyıcı firma bulunamadı.</Text>
+                ) : approvedCompanies.map(company => (
+                  <Pressable
+                    key={company.id}
+                    style={[
+                      s.card,
+                      { borderWidth: 2, borderColor: selectedCompanyId === company.id ? '#D9A441' : '#E2E6ED' }
+                    ]}
+                    onPress={() => setSelectedCompanyId(company.id)}
+                  >
+                    <Text style={s.cardTitle}>{company.company_name}</Text>
+                    <Text style={s.muted}>{company.owner_name}</Text>
+                    <Text style={s.muted}>
+                      {selectedCompanyId === company.id ? '✓ Firma seçildi' : 'Seçmek için dokun'}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <TextInput style={s.input} placeholder="Alış adresi *" value={loadPickup} onChangeText={setLoadPickup} />
+                <TextInput style={s.input} placeholder="Gümrük konumu" value={loadCustoms} onChangeText={setLoadCustoms} />
+                <TextInput style={s.input} placeholder="Teslimat adresi *" value={loadDelivery} onChangeText={setLoadDelivery} />
+                <TextInput style={s.input} placeholder="Yük türü" value={loadCargoType} onChangeText={setLoadCargoType} />
+                <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
+                <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
+                <TextInput style={s.input} placeholder="Navlun fiyatı (EUR) *" value={loadPrice} onChangeText={setLoadPrice} keyboardType="decimal-pad" />
+
+                <Pressable style={s.primaryButton} onPress={createLoad} disabled={loading}>
+                  <Text style={s.buttonText}>
+                    {loading ? 'KAYDEDİLİYOR...' : 'TAŞIMAYI KAYDET'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            {loading && loads.length === 0 ? (
+              <ActivityIndicator size="large" color="#D9A441" />
+            ) : loads.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.description}>Henüz taşıma kaydı bulunmuyor.</Text>
+              </View>
+            ) : (
+              loads.map(load => (
+                <View key={load.id} style={s.card}>
+                  <Text style={s.cardTitle}>{load.load_number}</Text>
+                  <Text style={s.detail}>Taşıyıcı firma: {load.carrier_company_name || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Alış: {load.pickup_address}</Text>
+                  <Text style={s.detail}>Gümrük: {load.customs_location || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Teslimat: {load.delivery_address}</Text>
+                  <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Açıklama: {load.cargo_description || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
+                  <Text style={s.detail}>Navlun: {load.agreed_price} {load.currency}</Text>
+                  <Text style={s.status}>Durum: {load.status} · Teklif: {load.carrier_offer_status}</Text>
+
+                  {load.carrier_offer_status === 'accepted' && (load.status === 'created' || load.status === 'rejected') && (
+                    <View>
+                      <Text style={s.sectionTitle}>Sürücü seçin</Text>
+                      {drivers.filter(driver => driver.company_id === load.carrier_company_id && driver.active).map(driver => (
+                        <Pressable
+                          key={driver.id}
+                          style={[s.card, { borderWidth: 2, borderColor: selectedDriverId === driver.id ? '#D9A441' : '#E2E6ED' }]}
+                          onPress={() => setSelectedDriverId(driver.id)}
+                        >
+                          <Text style={s.cardTitle}>{driver.full_name}</Text>
+                          <Text style={s.muted}>{selectedDriverId === driver.id ? '✓ Sürücü seçildi' : 'Seçmek için dokun'}</Text>
+                        </Pressable>
+                      ))}
+
+                      <Text style={s.sectionTitle}>Araç seçin</Text>
+                      {vehicles.filter(vehicle => vehicle.company_id === load.carrier_company_id && vehicle.active).map(vehicle => (
+                        <Pressable
+                          key={vehicle.id}
+                          style={[s.card, { borderWidth: 2, borderColor: selectedVehicleId === vehicle.id ? '#D9A441' : '#E2E6ED' }]}
+                          onPress={() => setSelectedVehicleId(vehicle.id)}
+                        >
+                          <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
+                          <Text style={s.muted}>{selectedVehicleId === vehicle.id ? '✓ Araç seçildi' : 'Seçmek için dokun'}</Text>
+                        </Pressable>
+                      ))}
+
+                      <Pressable style={s.primaryButton} onPress={() => assignLoad(load.id)} disabled={loading}>
+                        <Text style={s.buttonText}>SÜRÜCÜ VE ARACI ATA</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              ))
+            )}
+          </>
+        )}
+
+        {activePage === 'Taşıyıcı Firmalar' && (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{companies.length}</Text>
+              <Text style={s.summaryLabel}>Kayıtlı taşıyıcı firma</Text>
+            </View>
+
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            {loading && companies.length === 0 ? (
+              <ActivityIndicator size="large" color="#D9A441" />
+            ) : companies.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.description}>Henüz kayıtlı taşıyıcı firma bulunmuyor.</Text>
+              </View>
+            ) : (
+              companies.map(company => (
+                <View key={company.id} style={s.card}>
+                  <Text style={s.cardTitle}>{company.company_name}</Text>
+                  <Text style={s.detail}>Firma sahibi: {company.owner_name}</Text>
+                  <Text style={s.detail}>E-posta: {company.company_email || 'Belirtilmemiş'}</Text>
+                  <Text style={s.detail}>Telefon: {company.company_phone || 'Belirtilmemiş'}</Text>
+                  <Text style={s.detail}>
+                    Araç sayısı: {company.vehicle_count}
+                  </Text>
+                  <Text style={s.detail}>
+                    Aktif sürücü sayısı: {company.driver_count}
+                  </Text>
+                  <Text style={s.status}>
+                    Durum: {company.approval_status === 'approved'
+                      ? 'Onaylandı'
+                      : company.approval_status === 'pending'
+                      ? 'Onay bekliyor'
+                      : company.approval_status === 'rejected'
+                      ? 'Reddedildi'
+                      : company.approval_status}
+                  </Text>
+                </View>
+              ))
+            )}
+          </>
+        )}
+
         {activePage !== 'Genel Bakış' &&
-          activePage !== 'Taşıyıcı Başvuruları' && (
+          activePage !== 'Taşıyıcı Başvuruları' &&
+          activePage !== 'Araçlar' &&
+          activePage !== 'Sürücüler' &&
+          activePage !== 'Taşıyıcı Firmalar' &&
+          activePage !== 'Taşımalar' && (
             <View style={s.card}>
               <Text style={s.cardTitle}>{activePage}</Text>
               <Text style={s.description}>
@@ -302,6 +892,19 @@ const s = StyleSheet.create({
   pageTitle: { color: '#10243E', fontSize: 22, fontWeight: '900', marginBottom: 16 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 13, padding: 17, marginBottom: 14, elevation: 2 },
   cardTitle: { color: '#10243E', fontSize: 17, fontWeight: '800', marginBottom: 12 },
+  sectionTitle: { color: '#10243E', fontSize: 14, fontWeight: '800', marginBottom: 10 },
+  muted: { color: '#68768A', fontSize: 12, marginBottom: 5 },
+  input: {
+    backgroundColor: '#F7F8FA',
+    borderWidth: 1,
+    borderColor: '#D9DEE7',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    color: '#10243E',
+    fontSize: 14,
+    marginBottom: 10,
+  },
   description: { color: '#68768A', fontSize: 14, lineHeight: 21 },
   detail: { color: '#526176', fontSize: 13, marginBottom: 7 },
   status: { color: '#B17D20', fontSize: 13, fontWeight: '800', marginTop: 5, marginBottom: 10 },

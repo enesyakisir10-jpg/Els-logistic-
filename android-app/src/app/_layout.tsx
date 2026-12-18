@@ -18,7 +18,7 @@ export default function RootLayout() {
 
         if (!active) return;
 
-        if (segments[0] === 'carrier-register') return;
+        if (segments[0] === 'carrier-register' || segments[0] === 'driver-register') return;
 
         if (user === null) {
           if (segments.length > 0) {

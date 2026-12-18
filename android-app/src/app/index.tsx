@@ -139,6 +139,19 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
+          <View style={styles.registerBox}>
+            <Text style={styles.registerTitle}>Bir taşıyıcı firma tarafından davet mi edildiniz?</Text>
+            <Text style={styles.registerDescription}>
+              Davet kodunuzla sürücü hesabınızı oluşturun.
+            </Text>
+            <TouchableOpacity
+              style={styles.registerButton}
+              onPress={() => router.push('/driver-register' as never)}
+            >
+              <Text style={styles.registerText}>SÜRÜCÜ DAVETİYLE KAYIT OL</Text>
+            </TouchableOpacity>
+          </View>
+
           <Text style={styles.footer}>LUNARIS GROUP LOGISTICS • GÜVENİLİR TAŞIMACILIK</Text>
         </ScrollView>
       </KeyboardAvoidingView>
