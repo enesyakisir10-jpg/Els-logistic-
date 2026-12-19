@@ -66,6 +66,17 @@ type AdminLoad = {
   created_at: string;
 };
 
+type AdminPayment = {
+  id: string;
+  load_id: string;
+  amount: number;
+  currency: string;
+  paid: boolean;
+  paid_at: string | null;
+  load_number: string;
+  company_name: string;
+};
+
 type Application = {
   id: string;
   company_name: string;
@@ -99,6 +110,8 @@ export default function AdminScreen() {
   const [drivers, setDrivers] = useState<AdminDriver[]>([]);
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [loads, setLoads] = useState<AdminLoad[]>([]);
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+
   const [assigningLoadId, setAssigningLoadId] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
@@ -182,6 +195,78 @@ export default function AdminScreen() {
     }
 
     setLoading(false);
+  }
+
+  async function loadPayments() {
+    setLoading(true);
+    setError('');
+
+    const [paymentResult, loadResult, companyResult] = await Promise.all([
+      supabase.from('payments').select(
+        'id, load_id, amount, currency, paid, paid_at'
+      ).order('paid', { ascending: true }),
+      supabase.from('loads').select('id, load_number, carrier_company_id'),
+      supabase.from('carrier_companies').select('id, company_name'),
+    ]);
+
+    if (paymentResult.error || loadResult.error || companyResult.error) {
+      setError(
+        'Ödemeler yüklenemedi: ' +
+        (paymentResult.error?.message || loadResult.error?.message ||
+         companyResult.error?.message)
+      );
+      setLoading(false);
+      return;
+    }
+
+    const loadMap = new Map(
+      (loadResult.data || []).map(item => [item.id, item])
+    );
+    const companyMap = new Map(
+      (companyResult.data || []).map(item => [item.id, item.company_name])
+    );
+
+    setPayments((paymentResult.data || []).map(payment => {
+      const load = loadMap.get(payment.load_id);
+      return {
+        ...payment,
+        load_number: load?.load_number || 'Taşıma bulunamadı',
+        company_name: load?.carrier_company_id
+          ? companyMap.get(load.carrier_company_id) || 'Firma bulunamadı'
+          : 'Firma belirtilmemiş',
+      };
+    }) as AdminPayment[]);
+
+    setLoading(false);
+  }
+
+  async function markPaymentPaid(paymentId: string) {
+    Alert.alert(
+      'Ödemeyi tamamla',
+      'Bu ödemenin yapıldığını onaylıyor musunuz?',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Ödemeyi tamamla',
+          onPress: async () => {
+            setLoading(true);
+            const { error: paymentError } = await supabase.rpc(
+              'mark_payment_as_paid',
+              { p_payment_id: paymentId }
+            );
+            setLoading(false);
+
+            if (paymentError) {
+              Alert.alert('Ödeme tamamlanamadı', paymentError.message);
+              return;
+            }
+
+            Alert.alert('Başarılı', 'Ödeme tamamlandı.');
+            loadPayments();
+          },
+        },
+      ]
+    );
   }
 
   async function assignLoad(loadId: string) {
@@ -433,6 +518,8 @@ export default function AdminScreen() {
       loadDrivers();
     } else if (activePage === 'Taşıyıcı Firmalar') {
       loadCompanies();
+    } else if (activePage === 'Ödemeler') {
+      loadPayments();
     }
   }, [activePage]);
 
@@ -529,6 +616,7 @@ export default function AdminScreen() {
               else if (activePage === 'Araçlar') loadVehicles();
               else if (activePage === 'Sürücüler') loadDrivers();
               else if (activePage === 'Taşıyıcı Firmalar') loadCompanies();
+              else if (activePage === 'Ödemeler') loadPayments();
             }}
             tintColor="#D9A441"
           />
@@ -856,20 +944,79 @@ export default function AdminScreen() {
           </>
         )}
 
-        {activePage !== 'Genel Bakış' &&
-          activePage !== 'Taşıyıcı Başvuruları' &&
-          activePage !== 'Araçlar' &&
-          activePage !== 'Sürücüler' &&
-          activePage !== 'Taşıyıcı Firmalar' &&
-          activePage !== 'Taşımalar' && (
-            <View style={s.card}>
-              <Text style={s.cardTitle}>{activePage}</Text>
-              <Text style={s.description}>
-                Bu modül henüz geliştirme aşamasında. Diğer modüller sırayla
-                Supabase veritabanına bağlanacak.
+        {activePage === 'Ödemeler' && (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{payments.length}</Text>
+              <Text style={s.summaryLabel}>Toplam ödeme kaydı</Text>
+              <Text style={s.detail}>
+                Bekleyen: {payments.filter(item => !item.paid).length}
+              </Text>
+              <Text style={s.detail}>
+                Tamamlanan: {payments.filter(item => item.paid).length}
               </Text>
             </View>
-          )}
+
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            {loading && payments.length === 0 ? (
+              <ActivityIndicator size="large" color="#D9A441" />
+            ) : payments.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.cardTitle}>Henüz ödeme kaydı yok</Text>
+                <Text style={s.description}>
+                  Ödeme kayıtları, taşıma teslim edildiğinde sistem tarafından
+                  otomatik oluşturulur.
+                </Text>
+              </View>
+            ) : payments.map(payment => (
+              <View key={payment.id} style={s.card}>
+                <Text style={s.cardTitle}>{payment.load_number}</Text>
+                <Text style={s.detail}>Taşıyıcı firma: {payment.company_name}</Text>
+                <Text style={s.detail}>
+                  Tutar: {Number(payment.amount).toLocaleString('tr-TR')} {payment.currency}
+                </Text>
+                <Text style={s.status}>
+                  Durum: {payment.paid ? 'Ödendi' : 'Ödeme bekliyor'}
+                </Text>
+                {payment.paid ? (
+                  <Text style={s.detail}>
+                    Ödeme tarihi: {payment.paid_at
+                      ? new Date(payment.paid_at).toLocaleString('tr-TR')
+                      : 'Belirtilmemiş'}
+                  </Text>
+                ) : (
+                  <Pressable
+                    style={s.approveButton}
+                    onPress={() => markPaymentPaid(payment.id)}
+                  >
+                    <Text style={s.buttonText}>ÖDEMEYİ TAMAMLA</Text>
+                  </Pressable>
+                )}
+              </View>
+            ))}
+          </>
+        )}
+
+        {activePage === 'Belgeler' && (
+          <View style={s.card}>
+            <Text style={s.cardTitle}>Taşıma belgeleri</Text>
+            <Text style={s.description}>
+              Sürücülerin yükleme, gümrük ve teslimat belgelerinin inceleme
+              ekranı bir sonraki aşamada bağlanacak.
+            </Text>
+          </View>
+        )}
+
+        {activePage === 'Ayarlar' && (
+          <View style={s.card}>
+            <Text style={s.cardTitle}>Sistem ayarları</Text>
+            <Text style={s.description}>
+              Sistem ayarları ve bakım modu yönetimi bir sonraki aşamada
+              bağlanacak.
+            </Text>
+          </View>
+        )}
       </ScrollView>
     </View>
   );
