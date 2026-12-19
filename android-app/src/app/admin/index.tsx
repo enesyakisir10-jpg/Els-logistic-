@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator, ScrollView,
-  Pressable, Alert, RefreshControl, TextInput
+  Pressable, Alert, RefreshControl, TextInput, Linking
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
@@ -77,6 +77,23 @@ type AdminPayment = {
   company_name: string;
 };
 
+type AdminDocument = {
+  id: string;
+  load_id: string;
+  driver_id: string | null;
+  stage: string;
+  evidence_type: string;
+  file_path: string;
+  uploaded_at: string;
+  review_status: string;
+  rejection_reason: string | null;
+  invoice_amount: number | null;
+  invoice_currency: string | null;
+  invoice_matches_agreed: boolean | null;
+  load_number: string;
+  driver_name: string;
+};
+
 type Application = {
   id: string;
   company_name: string;
@@ -111,6 +128,9 @@ export default function AdminScreen() {
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [loads, setLoads] = useState<AdminLoad[]>([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [documents, setDocuments] = useState<AdminDocument[]>([]);
+  const [documentReasons, setDocumentReasons] = useState<Record<string, string>>({});
+
 
   const [assigningLoadId, setAssigningLoadId] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
@@ -195,6 +215,112 @@ export default function AdminScreen() {
     }
 
     setLoading(false);
+  }
+
+  async function loadDocuments() {
+    setLoading(true);
+    setError('');
+
+    const [documentResult, loadResult, driverResult, profileResult] =
+      await Promise.all([
+        supabase.from('load_stage_evidence').select(
+          'id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason, invoice_amount, invoice_currency, invoice_matches_agreed'
+        ).eq('review_status', 'pending').order('uploaded_at', { ascending: false }),
+        supabase.from('loads').select('id, load_number'),
+        supabase.from('drivers').select('id, profile_id'),
+        supabase.from('profiles').select('id, full_name'),
+      ]);
+
+    const failure =
+      documentResult.error || loadResult.error ||
+      driverResult.error || profileResult.error;
+
+    if (failure) {
+      setError('Belgeler yüklenemedi: ' + failure.message);
+      setLoading(false);
+      return;
+    }
+
+    const loadMap = new Map(
+      (loadResult.data || []).map(item => [item.id, item.load_number])
+    );
+    const profileMap = new Map(
+      (profileResult.data || []).map(item => [item.id, item.full_name])
+    );
+    const driverMap = new Map(
+      (driverResult.data || []).map(item => [
+        item.id,
+        profileMap.get(item.profile_id) || 'İsimsiz sürücü',
+      ])
+    );
+
+    setDocuments((documentResult.data || []).map(item => ({
+      ...item,
+      load_number: loadMap.get(item.load_id) || 'Taşıma bulunamadı',
+      driver_name: item.driver_id
+        ? driverMap.get(item.driver_id) || 'Sürücü bulunamadı'
+        : 'Sürücü belirtilmemiş',
+    })) as AdminDocument[]);
+
+    setLoading(false);
+  }
+
+  async function reviewDocument(documentId: string, decision: 'approved' | 'rejected') {
+    const reason = (documentReasons[documentId] || '').trim();
+
+    if (decision === 'rejected' && !reason) {
+      Alert.alert('Eksik gerekçe', 'Belgeyi reddetmek için açıklama yazmalısınız.');
+      return;
+    }
+
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      Alert.alert('Oturum hatası', 'Yönetici oturumu doğrulanamadı.');
+      return;
+    }
+
+    setLoading(true);
+    const { data, error: updateError } = await supabase
+      .from('load_stage_evidence')
+      .update({
+        review_status: decision,
+        reviewed_by: user.id,
+        reviewed_at: new Date().toISOString(),
+        rejection_reason: decision === 'rejected' ? reason : null,
+      })
+      .eq('id', documentId)
+      .eq('review_status', 'pending')
+      .select('id')
+      .maybeSingle();
+
+    setLoading(false);
+
+    if (updateError || !data) {
+      Alert.alert('İşlem başarısız', updateError?.message || 'Belge artık beklemede değil veya işlem yetkiniz bulunmuyor.');
+      return;
+    }
+
+    setDocumentReasons(previous => {
+      const next = { ...previous };
+      delete next[documentId];
+      return next;
+    });
+
+    Alert.alert('Başarılı', decision === 'approved' ? 'Belge onaylandı.' : 'Belge reddedildi.');
+    await loadDocuments();
+  }
+
+  async function openDocument(filePath: string) {
+    const result = await supabase.storage.from('els-load-evidence').createSignedUrl(filePath, 300);
+    if (result.error || result.data == null) {
+      Alert.alert('Belge açılamadı', result.error?.message || 'Güvenli bağlantı oluşturulamadı.');
+      return;
+    }
+    try {
+      await Linking.openURL(result.data.signedUrl);
+    } catch {
+      Alert.alert('Belge açılamadı', 'Dosya bu cihazda açılamadı.');
+    }
   }
 
   async function loadPayments() {
@@ -520,6 +646,8 @@ export default function AdminScreen() {
       loadCompanies();
     } else if (activePage === 'Ödemeler') {
       loadPayments();
+    } else if (activePage === 'Belgeler') {
+      loadDocuments();
     }
   }, [activePage]);
 
@@ -617,6 +745,7 @@ export default function AdminScreen() {
               else if (activePage === 'Sürücüler') loadDrivers();
               else if (activePage === 'Taşıyıcı Firmalar') loadCompanies();
               else if (activePage === 'Ödemeler') loadPayments();
+              else if (activePage === 'Belgeler') loadDocuments();
             }}
             tintColor="#D9A441"
           />
@@ -999,13 +1128,75 @@ export default function AdminScreen() {
         )}
 
         {activePage === 'Belgeler' && (
-          <View style={s.card}>
-            <Text style={s.cardTitle}>Taşıma belgeleri</Text>
-            <Text style={s.description}>
-              Sürücülerin yükleme, gümrük ve teslimat belgelerinin inceleme
-              ekranı bir sonraki aşamada bağlanacak.
-            </Text>
-          </View>
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryNumber}>{documents.length}</Text>
+              <Text style={s.summaryLabel}>Onay bekleyen belge</Text>
+            </View>
+
+
+            {Boolean(error) && <Text style={s.error}>{error}</Text>}
+
+            {loading && documents.length === 0 ? (
+              <ActivityIndicator size='large' color='#D9A441' />
+            ) : documents.length === 0 ? (
+              <View style={s.card}>
+                <Text style={s.description}>İncelenmeyi bekleyen belge bulunmuyor.</Text>
+              </View>
+            ) : (
+              documents.map(document => (
+                <View key={document.id} style={s.card}>
+                  <Text style={s.cardTitle}>{document.load_number}</Text>
+                  <Text style={s.detail}>Sürücü: {document.driver_name}</Text>
+                  <Text style={s.detail}>Aşama: {document.stage}</Text>
+                  <Text style={s.detail}>Belge türü: {document.evidence_type}</Text>
+                  <Text style={s.detail}>
+                    Yüklenme: {new Date(document.uploaded_at).toLocaleString('tr-TR')}
+                  </Text>
+
+                  {document.invoice_amount !== null && (
+                    <Text style={s.status}>
+                      Fatura: {document.invoice_amount} {document.invoice_currency || 'EUR'}
+                      {document.invoice_matches_agreed === false ? ' · Navlun tutarı farklı' : ''}
+                    </Text>
+                  )}
+
+                  <Pressable style={s.primaryButton} onPress={() => openDocument(document.file_path)}>
+                    <Text style={s.buttonText}>BELGEYİ AÇ</Text>
+                  </Pressable>
+
+                  <TextInput
+                    style={s.input}
+                    placeholder='Ret gerekçesi (reddetmek için zorunlu)'
+                    placeholderTextColor='#68768A'
+                    value={documentReasons[document.id] || ''}
+                    onChangeText={value => setDocumentReasons(previous => ({
+                      ...previous,
+                      [document.id]: value,
+                    }))}
+                    multiline
+                  />
+
+                  <View style={s.actions}>
+                    <Pressable
+                      style={s.approveButton}
+                      onPress={() => reviewDocument(document.id, 'approved')}
+                      disabled={loading}
+                    >
+                      <Text style={s.buttonText}>ONAYLA</Text>
+                    </Pressable>
+                    <Pressable
+                      style={s.rejectButton}
+                      onPress={() => reviewDocument(document.id, 'rejected')}
+                      disabled={loading}
+                    >
+                      <Text style={s.buttonText}>REDDET</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))
+            )}
+          </>
         )}
 
         {activePage === 'Ayarlar' && (
