@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ActivityIndicator,
-  ScrollView, Pressable, RefreshControl
+  ScrollView, Pressable, RefreshControl, TextInput, Alert
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 
 type DriverDetails = {
+  driver_id?: string | null;
   full_name?: string | null;
   phone?: string | null;
   company_name?: string | null;
@@ -16,6 +20,18 @@ type DriverDetails = {
   brand?: string | null;
   model?: string | null;
   capacity_tons?: number | null;
+};
+
+type LoadEvidence = {
+  id: string;
+  load_id: string;
+  stage: string;
+  evidence_type: string;
+  file_path: string;
+  review_status: 'pending' | 'approved' | 'rejected';
+  rejection_reason: string | null;
+  invoice_amount: number | null;
+  invoice_currency: string | null;
 };
 
 type DriverLoad = {
@@ -47,6 +63,8 @@ export default function DriverScreen() {
   const [loads, setLoads] = useState<DriverLoad[]>([]);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
   const [error, setError] = useState('');
+  const [evidence, setEvidence] = useState<LoadEvidence[]>([]);
+  const [uploading, setUploading] = useState(false);
 
   const fetchLoads = useCallback(async () => {
     setError('');
@@ -76,7 +94,22 @@ export default function DriverScreen() {
       );
 
       if (loadError) throw loadError;
-      setLoads((data ?? []) as DriverLoad[]);
+
+      const driverLoads = (data ?? []) as DriverLoad[];
+      setLoads(driverLoads);
+
+      if (driverLoads.length > 0) {
+        const { data: evidenceData, error: evidenceError } = await supabase
+          .from('load_stage_evidence')
+          .select('id, load_id, stage, evidence_type, file_path, review_status, rejection_reason, invoice_amount, invoice_currency')
+          .in('load_id', driverLoads.map(load => load.id))
+          .order('uploaded_at', { ascending: false });
+
+        if (evidenceError) throw evidenceError;
+        setEvidence((evidenceData ?? []) as LoadEvidence[]);
+      } else {
+        setEvidence([]);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Yükler alınamadı.');
     } finally {
@@ -88,6 +121,121 @@ export default function DriverScreen() {
   useEffect(() => {
     fetchLoads();
   }, [fetchLoads]);
+
+  const uploadEvidence = async (
+    load: DriverLoad,
+    stage: string,
+    evidenceType: string,
+    asset: { uri: string; name: string; mimeType?: string | null; size?: number | null }
+  ) => {
+    if (!driverDetails?.driver_id) {
+      Alert.alert('Hata', 'Sürücü kimliği bulunamadı.');
+      return;
+    }
+
+    if (asset.size && asset.size > 20 * 1024 * 1024) {
+      Alert.alert('Dosya çok büyük', 'En fazla 20 MB boyutunda dosya yükleyebilirsiniz.');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error('Oturum bilgisi alınamadı.');
+
+      const file = new File(asset.uri);
+      const buffer = await file.arrayBuffer();
+      const safeName = asset.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `${user.id}/${load.id}/${Date.now()}_${safeName}`;
+      const contentType = asset.mimeType || 'application/octet-stream';
+
+      const { error: storageError } = await supabase.storage
+        .from('els-load-evidence')
+        .upload(path, buffer, { contentType, upsert: false });
+
+      if (storageError) throw storageError;
+
+      const record: Record<string, unknown> = {
+        load_id: load.id,
+        driver_id: driverDetails.driver_id,
+        stage,
+        evidence_type: evidenceType,
+        file_path: path,
+        uploaded_by: user.id,
+      };
+
+      if (evidenceType === 'loading_photo') {
+        record.loading_photo_kind = driverDetails.trailer_plate
+          ? 'tractor_trailer_plate_and_cargo'
+          : 'light_vehicle_plate_and_cargo';
+      }
+
+      const { error: insertError } = await supabase
+        .from('load_stage_evidence')
+        .insert(record);
+
+      if (insertError) {
+        await supabase.storage.from('els-load-evidence').remove([path]);
+        throw insertError;
+      }
+
+      Alert.alert('Başarılı', 'Belgeniz yönetici onayına gönderildi.');
+      await fetchLoads();
+    } catch (e) {
+      Alert.alert('Yükleme hatası', e instanceof Error ? e.message : 'Belge yüklenemedi.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const takeEvidencePhoto = async (
+    load: DriverLoad,
+    stage: string,
+    evidenceType: string
+  ) => {
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Kamera izni', 'Belge fotoğrafı çekmek için kamera izni vermelisiniz.');
+      return;
+    }
+
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+    });
+
+    if (result.canceled || !result.assets?.[0]) return;
+    const photo = result.assets[0];
+
+    await uploadEvidence(load, stage, evidenceType, {
+      uri: photo.uri,
+      name: photo.fileName || `${evidenceType}.jpg`,
+      mimeType: photo.mimeType || 'image/jpeg',
+      size: photo.fileSize,
+    });
+  };
+
+  const pickEvidenceDocument = async (
+    load: DriverLoad,
+    stage: string,
+    evidenceType: string
+  ) => {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: ['application/pdf', 'image/*'],
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+
+    if (result.canceled || !result.assets?.[0]) return;
+    const document = result.assets[0];
+
+    await uploadEvidence(load, stage, evidenceType, {
+      uri: document.uri,
+      name: document.name,
+      mimeType: document.mimeType,
+      size: document.size,
+    });
+  };
 
   const onRefresh = () => {
     setRefreshing(true);
