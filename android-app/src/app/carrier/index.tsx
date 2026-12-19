@@ -48,6 +48,7 @@ type Offer = {
   cargo_description: string | null;
   tonnage: number | null;
   pickup_at: string | null;
+  delivery_at: string | null;
   customs_location: string | null;
   agreed_price: number;
   currency: string;
@@ -802,10 +803,10 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
               <View style={s.line} />
 
-              <Text style={s.detailLabel}>YÜKLEME ADRESİ</Text>
+              <Text style={s.detailLabel}>ALIŞ ŞEHRİ</Text>
               <Text style={s.detail}>{offer.pickup_address}</Text>
 
-              <Text style={s.detailLabel}>TESLİMAT ADRESİ</Text>
+              <Text style={s.detailLabel}>TESLİMAT ŞEHRİ</Text>
               <Text style={s.detail}>{offer.delivery_address}</Text>
 
               {!!offer.customs_location && (
@@ -839,6 +840,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                 </Text>
               )}
 
+              {!!offer.delivery_at && <Text style={s.detail}>Teslimat tarihi: {new Date(offer.delivery_at).toLocaleString("tr-TR")}</Text>}
               {!!offer.response_deadline && (
                 <Text style={s.deadline}>
                   Son cevap: {new Date(offer.response_deadline).toLocaleString('tr-TR')}

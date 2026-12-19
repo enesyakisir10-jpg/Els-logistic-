@@ -53,6 +53,10 @@ type AdminLoad = {
   load_number: string;
   pickup_address: string;
   delivery_address: string;
+  pickup_city: string;
+  delivery_city: string;
+  pickup_at: string | null;
+  delivery_at: string | null;
   customs_location: string | null;
   cargo_type: string | null;
   cargo_description: string | null;
@@ -135,9 +139,13 @@ export default function AdminScreen() {
   const [assigningLoadId, setAssigningLoadId] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('');
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
+  const [pickupAddressEdits, setPickupAddressEdits] = useState<Record<string, string>>({});
+  const [deliveryAddressEdits, setDeliveryAddressEdits] = useState<Record<string, string>>({});
   const [showLoadForm, setShowLoadForm] = useState(false);
   const [loadPickup, setLoadPickup] = useState('');
   const [loadDelivery, setLoadDelivery] = useState('');
+  const [loadPickupAt, setLoadPickupAt] = useState('');
+  const [loadDeliveryAt, setLoadDeliveryAt] = useState('');
   const [loadCustoms, setLoadCustoms] = useState('');
   const [loadCargoType, setLoadCargoType] = useState('');
   const [loadCargoDescription, setLoadCargoDescription] = useState('');
@@ -188,7 +196,7 @@ export default function AdminScreen() {
 
     const { data, error: fetchError } = await supabase
       .from('loads')
-      .select('id, load_number, pickup_address, delivery_address, customs_location, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
+      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
       .order('created_at', { ascending: false });
 
     if (fetchError) {
@@ -453,14 +461,53 @@ export default function AdminScreen() {
     await loadVehicles();
   }
 
+  async function saveLoadAddresses(loadId: string) {
+    const pickup = pickupAddressEdits[loadId]?.trim() || '';
+    const delivery = deliveryAddressEdits[loadId]?.trim() || '';
+
+    if (pickup.length == 0 || delivery.length == 0) {
+      Alert.alert('Eksik adres', 'Alış ve teslimat adreslerinin ikisini de girin.');
+      return;
+    }
+
+    setLoading(true);
+    const { error: addressError } = await supabase.rpc('update_load_addresses', {
+      p_load_id: loadId,
+      p_pickup_address: pickup,
+      p_delivery_address: delivery,
+    });
+    setLoading(false);
+
+    if (addressError) {
+      Alert.alert('Adresler kaydedilemedi', addressError.message);
+      return;
+    }
+
+    Alert.alert('Başarılı', 'Alış ve teslimat adresleri kaydedildi.');
+    await loadLoads();
+  }
+
   async function createLoad() {
     if (!selectedCompanyId) {
       Alert.alert('Firma seçilmedi', 'Teklif gönderilecek onaylı firmayı seçin.');
       return;
     }
 
-    if (!loadPickup.trim() || !loadDelivery.trim() || !loadPrice.trim()) {
-      Alert.alert('Eksik bilgi', 'Alış adresi, teslimat adresi ve navlun fiyatı zorunludur.');
+    if (!loadPickup.trim() || !loadDelivery.trim() || !loadPrice.trim() || !loadPickupAt.trim() || !loadDeliveryAt.trim()) {
+      Alert.alert('Eksik bilgi', 'Alış şehri, teslimat şehri, iki tarih ve navlun fiyatı zorunludur.');
+      return;
+    }
+
+    const pickupDate = new Date(loadPickupAt.trim().replace(' ', 'T'));
+    const deliveryDate = new Date(loadDeliveryAt.trim().replace(' ', 'T'));
+
+    if (Number.isNaN(pickupDate.getTime()) || Number.isNaN(deliveryDate.getTime())) {
+      Alert.alert('Hatalı tarih', 'Tarihleri YYYY-AA-GG SS:DD biçiminde girin. Örnek: 2026-12-20 09:30');
+      return;
+    }
+
+    if (deliveryDate <= pickupDate) {
+      Alert.alert('Hatalı tarih', 'Teslimat tarihi alış tarihinden sonra olmalıdır.');
       return;
     }
 
@@ -491,7 +538,8 @@ export default function AdminScreen() {
       p_cargo_type: loadCargoType.trim() || null,
       p_cargo_description: loadCargoDescription.trim() || null,
       p_tonnage: tonnage,
-      p_pickup_at: null,
+      p_pickup_at: pickupDate.toISOString(),
+      p_delivery_at: deliveryDate.toISOString(),
       p_customs_location: loadCustoms.trim() || null,
       p_currency: 'EUR',
     });
@@ -507,6 +555,8 @@ export default function AdminScreen() {
     setSelectedCompanyId('');
     setLoadPickup('');
     setLoadDelivery('');
+    setLoadPickupAt('');
+    setLoadDeliveryAt('');
     setLoadCustoms('');
     setLoadCargoType('');
     setLoadCargoDescription('');
@@ -985,9 +1035,11 @@ export default function AdminScreen() {
                   </Pressable>
                 ))}
 
-                <TextInput style={s.input} placeholder="Alış adresi *" value={loadPickup} onChangeText={setLoadPickup} />
+                <TextInput style={s.input} placeholder="Alış şehri (örn. Bursa, Türkiye) *" value={loadPickup} onChangeText={setLoadPickup} />
+                <TextInput style={s.input} placeholder="Alış tarihi ve saati (YYYY-AA-GG SS:DD) *" value={loadPickupAt} onChangeText={setLoadPickupAt} />
                 <TextInput style={s.input} placeholder="Gümrük konumu" value={loadCustoms} onChangeText={setLoadCustoms} />
-                <TextInput style={s.input} placeholder="Teslimat adresi *" value={loadDelivery} onChangeText={setLoadDelivery} />
+                <TextInput style={s.input} placeholder="Teslimat şehri (örn. Hamburg, Almanya) *" value={loadDelivery} onChangeText={setLoadDelivery} />
+                <TextInput style={s.input} placeholder="Teslimat tarihi ve saati (YYYY-AA-GG SS:DD) *" value={loadDeliveryAt} onChangeText={setLoadDeliveryAt} />
                 <TextInput style={s.input} placeholder="Yük türü" value={loadCargoType} onChangeText={setLoadCargoType} />
                 <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
                 <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
@@ -1035,6 +1087,12 @@ export default function AdminScreen() {
 
                   {load.carrier_offer_status === 'accepted' && (load.status === 'created' || load.status === 'rejected') && (
                     <View>
+                      <Text style={s.sectionTitle}>Ayrıntılı alış ve teslimat adresleri</Text>
+                      <TextInput style={s.input} placeholder="Tam alış adresi (sokak, bina, posta kodu)" value={pickupAddressEdits[load.id] ?? ''} onChangeText={value => setPickupAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                      <TextInput style={s.input} placeholder="Tam teslimat adresi (sokak, bina, posta kodu)" value={deliveryAddressEdits[load.id] ?? ''} onChangeText={value => setDeliveryAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                      <Pressable style={s.primaryButton} onPress={() => saveLoadAddresses(load.id)} disabled={loading}>
+                        <Text style={s.buttonText}>ADRESLERİ KAYDET</Text>
+                      </Pressable>
                       <Text style={s.sectionTitle}>Sürücü seçin</Text>
                       {drivers.filter(driver => driver.company_id === load.carrier_company_id && driver.active).map(driver => (
                         <Pressable
