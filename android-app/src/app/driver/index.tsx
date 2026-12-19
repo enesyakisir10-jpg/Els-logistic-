@@ -330,6 +330,53 @@ export default function DriverScreen() {
                   Yükleme tarihi: {new Date(load.pickup_at).toLocaleString('tr-TR')}
                 </Text>
               ) : null}
+
+              <View style={s.evidenceSection}>
+                <Text style={s.evidenceTitle}>BELGELER VE ONAY DURUMLARI</Text>
+
+                {['accepted', 'loading'].includes(load.status) ? (
+                  <>
+                    <Text style={s.evidenceSubtitle}>YÜKLEME BELGELERİ</Text>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'loading', 'loading_photo')}>
+                      <Text style={s.uploadButtonText}>KAMERA AÇ – ARAÇ VE YÜK FOTOĞRAFI</Text>
+                    </Pressable>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'loading', 'packing_list')}>
+                      <Text style={s.uploadButtonText}>ÇEKİ LİSTESİ YÜKLE</Text>
+                    </Pressable>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'loading', 'delivery_note')}>
+                      <Text style={s.uploadButtonText}>İRSALİYE YÜKLE</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {load.status === 'in_transit' ? (
+                  <>
+                    <Text style={s.evidenceSubtitle}>GÜMRÜK BELGESİ</Text>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'customs', 'customs_document')}>
+                      <Text style={s.uploadButtonText}>GÜMRÜK EVRAKI YÜKLE</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {load.status === 'in_transit' && evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.evidence_type === 'customs_document' && item.review_status === 'approved') ? (
+                  <>
+                    <Text style={s.evidenceSubtitle}>TESLİMAT BELGELERİ</Text>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'unloading_photo')}>
+                      <Text style={s.uploadButtonText}>KAMERA AÇ – BOŞALTMA FOTOĞRAFI</Text>
+                    </Pressable>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'delivery', 'signed_cmr')}>
+                      <Text style={s.uploadButtonText}>İMZALI CMR YÜKLE</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+
+                {evidence.filter(item => item.load_id === load.id).map(item => (
+                  <Text key={item.id} style={s.evidenceStatus}>
+                    {item.evidence_type}: {item.review_status === 'approved' ? 'Onaylandı' : item.review_status === 'rejected' ? `Reddedildi – ${item.rejection_reason || 'Yeniden yükleyin'}` : 'Yönetici onayı bekleniyor'}
+                  </Text>
+                ))}
+                {uploading ? <Text style={s.uploadingText}>Belge yükleniyor...</Text> : null}
+              </View>
             </View>
           ))
         )}
@@ -372,6 +419,13 @@ const s = StyleSheet.create({
   detail: { color: '#24364B', fontSize: 13, fontWeight: '700' },
   description: { color: '#68768A', fontSize: 13, marginTop: 12 },
   date: { color: '#68768A', fontSize: 12, marginTop: 14 },
+  evidenceSection: { marginTop: 20, paddingTop: 15, borderTopWidth: 1, borderTopColor: '#E3E8EF' },
+  evidenceTitle: { color: '#10243E', fontSize: 13, fontWeight: '900', marginBottom: 10 },
+  evidenceSubtitle: { color: '#9A6A12', fontSize: 11, fontWeight: '900', marginTop: 10, marginBottom: 7 },
+  uploadButton: { backgroundColor: '#10243E', padding: 12, borderRadius: 9, alignItems: 'center', marginBottom: 8 },
+  uploadButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  evidenceStatus: { color: '#526174', fontSize: 12, marginTop: 7, lineHeight: 18 },
+  uploadingText: { color: '#9A6A12', fontSize: 12, fontWeight: '800', marginTop: 8 },
   errorBox: { backgroundColor: '#FFF0F0', borderRadius: 12, padding: 16 },
   errorText: { color: '#A12B2B', fontSize: 13 },
   retryButton: { marginTop: 12, padding: 10, backgroundColor: '#10243E', borderRadius: 8, alignItems: 'center' },
