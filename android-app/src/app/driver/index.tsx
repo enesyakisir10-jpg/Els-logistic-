@@ -7,7 +7,6 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
 import * as ImagePicker from 'expo-image-picker';
-import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 
 type DriverDetails = {
@@ -182,7 +181,12 @@ export default function DriverScreen() {
       Alert.alert('Başarılı', 'Belgeniz yönetici onayına gönderildi.');
       await fetchLoads();
     } catch (e) {
-      Alert.alert('Yükleme hatası', e instanceof Error ? e.message : 'Belge yüklenemedi.');
+      const detail = e instanceof Error
+        ? e.message
+        : typeof e === 'object' && e !== null
+          ? JSON.stringify(e)
+          : String(e);
+      Alert.alert('Yükleme hatası', detail || 'Bilinmeyen yükleme hatası');
     } finally {
       setUploading(false);
     }
@@ -215,27 +219,6 @@ export default function DriverScreen() {
     });
   };
 
-  const pickEvidenceDocument = async (
-    load: DriverLoad,
-    stage: string,
-    evidenceType: string
-  ) => {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: ['application/pdf', 'image/*'],
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-
-    if (result.canceled || !result.assets?.[0]) return;
-    const document = result.assets[0];
-
-    await uploadEvidence(load, stage, evidenceType, {
-      uri: document.uri,
-      name: document.name,
-      mimeType: document.mimeType,
-      size: document.size,
-    });
-  };
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -334,16 +317,13 @@ export default function DriverScreen() {
               <View style={s.evidenceSection}>
                 <Text style={s.evidenceTitle}>BELGELER VE ONAY DURUMLARI</Text>
 
-                {['accepted', 'loading'].includes(load.status) ? (
+                {['assigned', 'accepted', 'loading'].includes(load.status) ? (
                   <>
                     <Text style={s.evidenceSubtitle}>YÜKLEME BELGELERİ</Text>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'loading', 'loading_photo')}>
                       <Text style={s.uploadButtonText}>KAMERA AÇ – ARAÇ VE YÜK FOTOĞRAFI</Text>
                     </Pressable>
-                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'loading', 'packing_list')}>
-                      <Text style={s.uploadButtonText}>ÇEKİ LİSTESİ YÜKLE</Text>
-                    </Pressable>
-                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'loading', 'delivery_note')}>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'loading', 'delivery_note')}>
                       <Text style={s.uploadButtonText}>İRSALİYE YÜKLE</Text>
                     </Pressable>
                   </>
@@ -351,21 +331,30 @@ export default function DriverScreen() {
 
                 {load.status === 'in_transit' ? (
                   <>
-                    <Text style={s.evidenceSubtitle}>GÜMRÜK BELGESİ</Text>
-                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'customs', 'customs_document')}>
-                      <Text style={s.uploadButtonText}>GÜMRÜK EVRAKI YÜKLE</Text>
+                    <Text style={s.evidenceSubtitle}>GÜMRÜK EVRAKLARI</Text>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'customs', 'packing_list')}>
+                      <Text style={s.uploadButtonText}>ÇEKİ LİSTESİ YÜKLE</Text>
+                    </Pressable>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'customs', 'customs_document')}>
+                      <Text style={s.uploadButtonText}>GÜMRÜK EVRAKLARINI YÜKLE (ÇOKLU)</Text>
                     </Pressable>
                   </>
                 ) : null}
 
-                {load.status === 'in_transit' && evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.evidence_type === 'customs_document' && item.review_status === 'approved') ? (
+                {load.status === 'in_transit' &&
+                  evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.evidence_type === 'packing_list' && item.review_status === 'approved') &&
+                  evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.evidence_type === 'customs_document' && item.review_status === 'approved') &&
+                  !evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.review_status === 'pending') ? (
                   <>
                     <Text style={s.evidenceSubtitle}>TESLİMAT BELGELERİ</Text>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'unloading_photo')}>
                       <Text style={s.uploadButtonText}>KAMERA AÇ – BOŞALTMA FOTOĞRAFI</Text>
                     </Pressable>
-                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => pickEvidenceDocument(load, 'delivery', 'signed_cmr')}>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'signed_cmr')}>
                       <Text style={s.uploadButtonText}>İMZALI CMR YÜKLE</Text>
+                    </Pressable>
+                    <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'carrier_invoice')}>
+                      <Text style={s.uploadButtonText}>KAMERA AÇ – TAŞIYICI FATURASI ÇEK</Text>
                     </Pressable>
                   </>
                 ) : null}
