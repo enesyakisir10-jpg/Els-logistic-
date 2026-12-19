@@ -217,6 +217,36 @@ export default function AdminScreen() {
     setLoading(false);
   }
 
+  async function confirmDelivery(loadId: string) {
+    Alert.alert(
+      'Teslimatı onayla',
+      'Bu taşımanın teslimatını onaylamak istiyor musunuz?',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Onayla',
+          onPress: async () => {
+            setLoading(true);
+            const { error: confirmError } = await supabase.rpc(
+              'confirm_load_delivery',
+              { p_load_id: loadId }
+            );
+            setLoading(false);
+
+            if (confirmError) {
+              Alert.alert('Onay başarısız', confirmError.message);
+              return;
+            }
+
+            Alert.alert('Başarılı', 'Teslimat onaylandı. Ödeme kaydı anlaşılan navlun tutarı üzerinden oluşturuldu.');
+            await loadLoads();
+            await loadPayments();
+          },
+        },
+      ]
+    );
+  }
+
   async function loadDocuments() {
     setLoading(true);
     setError('');
@@ -992,6 +1022,16 @@ export default function AdminScreen() {
                   <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
                   <Text style={s.detail}>Navlun: {load.agreed_price} {load.currency}</Text>
                   <Text style={s.status}>Durum: {load.status} · Teklif: {load.carrier_offer_status}</Text>
+
+                  {load.status === 'in_transit' && (
+                    <Pressable
+                      style={s.approveButton}
+                      onPress={() => confirmDelivery(load.id)}
+                      disabled={loading}
+                    >
+                      <Text style={s.buttonText}>TESLİMATI ONAYLA</Text>
+                    </Pressable>
+                  )}
 
                   {load.carrier_offer_status === 'accepted' && (load.status === 'created' || load.status === 'rejected') && (
                     <View>
