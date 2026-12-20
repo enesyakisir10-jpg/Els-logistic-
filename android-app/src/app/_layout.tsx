@@ -3,6 +3,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { getUserProfile } from '../auth/getProfile';
+import '../lib/locationTracking';
 
 export default function RootLayout() {
   const router = useRouter();

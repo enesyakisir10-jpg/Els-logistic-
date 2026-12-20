@@ -7,7 +7,11 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import { LOCATION_TASK_NAME } from '../../lib/locationTracking';
 import { File } from 'expo-file-system';
+import * as Clipboard from 'expo-clipboard';
 
 type DriverDetails = {
   driver_id?: string | null;
@@ -50,6 +54,7 @@ type DriverLoad = {
   cargo_description: string | null;
   tonnage: number | null;
   pickup_at: string | null;
+  delivery_at: string | null;
   customs_location: string | null;
   status: string;
 };
@@ -63,17 +68,50 @@ const statusNames: Record<string, string> = {
   completed: 'Tamamlandı',
 };
 
+function formatTurkishDateTime(value: string | null): string {
+  if (!value) return 'Belirtilmedi';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return new Intl.DateTimeFormat('tr-TR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Europe/Istanbul',
+  }).format(date);
+}
+
+async function copyAddress(label: string, address: string | null) {
+  if (!address) {
+    Alert.alert('Adres bulunamadı', 'Kopyalanacak adres bilgisi yok.');
+    return;
+  }
+
+  try {
+    await Clipboard.setStringAsync(address);
+    Alert.alert('Kopyalandı', `${label} panoya kopyalandı.`);
+  } catch {
+    Alert.alert('Hata', 'Adres panoya kopyalanamadı.');
+  }
+}
+
 export default function DriverScreen() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loads, setLoads] = useState<DriverLoad[]>([]);
+  const [loadsLoaded, setLoadsLoaded] = useState(false);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
   const [vehicleLoyalty, setVehicleLoyalty] = useState<DriverVehicleLoyalty | null>(null);
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [error, setError] = useState('');
   const [evidence, setEvidence] = useState<LoadEvidence[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [tracking, setTracking] = useState(false);
+  const [trackingBusy, setTrackingBusy] = useState(false);
 
   const fetchLoads = useCallback(async () => {
     setError('');
@@ -111,13 +149,14 @@ export default function DriverScreen() {
 
 
       const { data, error: loadError } = await supabase.rpc(
-        'get_my_driver_loads'
+        'get_my_driver_loads_v2'
       );
 
       if (loadError) throw loadError;
 
       const driverLoads = (data ?? []) as DriverLoad[];
       setLoads(driverLoads);
+      setLoadsLoaded(true);
 
       if (driverLoads.length > 0) {
         const { data: evidenceData, error: evidenceError } = await supabase
@@ -247,6 +286,102 @@ export default function DriverScreen() {
     fetchLoads();
   };
 
+  const activeLoad = loads.some(load =>
+    ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status)
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME)
+      .then(value => {
+        if (mounted) setTracking(value);
+      })
+      .catch(() => {
+        if (mounted) setTracking(false);
+      });
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!loadsLoaded || activeLoad || !tracking || trackingBusy) return;
+
+    Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME)
+      .then(() => {
+        setTracking(false);
+        Alert.alert(
+          'Sefer takibi sona erdi',
+          'Aktif sefer kalmadığı için GPS konum gönderimi durduruldu.'
+        );
+      })
+      .catch(error => {
+        console.warn('GPS otomatik durdurulamadı:', error);
+      });
+  }, [loadsLoaded, activeLoad, tracking, trackingBusy]);
+
+  const toggleLocationTracking = async () => {
+    if (trackingBusy) return;
+
+    setTrackingBusy(true);
+    try {
+      if (tracking) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        setTracking(false);
+        Alert.alert('GPS takibi durduruldu', 'Konum gönderimi durduruldu.');
+        return;
+      }
+
+      if (!activeLoad) {
+        Alert.alert('Aktif sefer yok', 'GPS takibi yalnızca atanmış aktif taşımanız varken başlatılabilir.');
+        return;
+      }
+
+      const notificationPermission = await Notifications.getPermissionsAsync();
+      if (!notificationPermission.granted) {
+        const requested = await Notifications.requestPermissionsAsync();
+        if (!requested.granted) {
+          Alert.alert(
+            'Bildirim izni gerekli',
+            'GPS takibi sırasında telefonunuzda takip bildiriminin gösterilebilmesi için bildirim izni vermelisiniz.'
+          );
+          return;
+        }
+      }
+
+      const foreground = await Location.requestForegroundPermissionsAsync();
+      if (foreground.status !== 'granted') {
+        Alert.alert('Konum izni gerekli', 'Sefer takibi için konum iznine izin vermelisiniz.');
+        return;
+      }
+
+      const background = await Location.requestBackgroundPermissionsAsync();
+      if (background.status !== 'granted') {
+        Alert.alert(
+          'Arka plan izni gerekli',
+          'Telefon ekranı kapalıyken konum gönderebilmek için uygulama ayarlarından arka plan konum iznini etkinleştirin.'
+        );
+        return;
+      }
+
+      await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+        accuracy: Location.Accuracy.Balanced,
+        timeInterval: 30000,
+        distanceInterval: 100,
+        foregroundService: {
+          notificationTitle: 'Lunaris sefer takibi açık',
+          notificationBody: 'Aktif taşımanız sırasında konumunuz gönderiliyor.',
+          killServiceOnDestroy: false,
+        },
+      });
+
+      setTracking(true);
+      Alert.alert('GPS takibi başladı', 'Aktif seferiniz boyunca konumunuz arka planda da gönderilecektir.');
+    } catch (e) {
+      Alert.alert('GPS hatası', e instanceof Error ? e.message : 'Konum takibi başlatılamadı.');
+    } finally {
+      setTrackingBusy(false);
+    }
+  };
+
   if (checking) {
     return <View style={s.center}><ActivityIndicator size="large" color="#D9A441" /></View>;
   }
@@ -317,6 +452,30 @@ export default function DriverScreen() {
           )}
         </View>
 
+        <View style={{ backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E5EAF0' }}>
+          <Text style={{ color: '#172B4D', fontSize: 15, fontWeight: '800', marginBottom: 6 }}>SEFER GPS TAKİBİ</Text>
+          <Text style={{ color: '#667085', fontSize: 12, lineHeight: 18, marginBottom: 12 }}>
+            Aktif taşımanız sırasında konumunuz Lunaris yönetim paneline gönderilir. Takip açıkken telefonunuzda kalıcı bildirim görünür.
+          </Text>
+          <Pressable
+            disabled={trackingBusy || (!activeLoad && !tracking)}
+            onPress={toggleLocationTracking}
+            style={{
+              backgroundColor: tracking ? '#A83232' : activeLoad ? '#D9A441' : '#AEB7C2',
+              padding: 14,
+              borderRadius: 10,
+              alignItems: 'center',
+            }}
+          >
+            <Text style={{ color: tracking ? '#FFFFFF' : '#172B4D', fontWeight: '800' }}>
+              {trackingBusy ? 'İŞLEM YAPILIYOR...' : tracking ? 'GPS TAKİBİNİ DURDUR' : activeLoad ? 'SEFER TAKİBİNİ BAŞLAT' : 'AKTİF SEFER BEKLENİYOR'}
+            </Text>
+          </Pressable>
+          <Text style={{ color: tracking ? '#18804A' : '#667085', fontSize: 12, marginTop: 9, textAlign: 'center' }}>
+            {tracking ? 'GPS takibi açık' : 'GPS takibi kapalı'}
+          </Text>
+        </View>
+
         <View style={s.summary}>
           <Text style={s.summaryLabel}>ATANAN YÜKLER</Text>
           <Text style={s.summaryNumber}>{loads.length}</Text>
@@ -344,13 +503,31 @@ export default function DriverScreen() {
 
               <Text style={s.fieldLabel}>YÜKLEME ADRESİ</Text>
               <Text style={s.fieldValue}>{load.pickup_address || 'Belirtilmedi'}</Text>
+              <Pressable
+                style={s.addressCopyButton}
+                onPress={() => copyAddress('Yükleme adresi', load.pickup_address)}
+              >
+                <Text style={s.addressCopyButtonText}>ADRESİ KOPYALA</Text>
+              </Pressable>
 
               <Text style={s.fieldLabel}>TESLİMAT ADRESİ</Text>
               <Text style={s.fieldValue}>{load.delivery_address || 'Belirtilmedi'}</Text>
+              <Pressable
+                style={s.addressCopyButton}
+                onPress={() => copyAddress('Teslimat adresi', load.delivery_address)}
+              >
+                <Text style={s.addressCopyButtonText}>ADRESİ KOPYALA</Text>
+              </Pressable>
 
               {load.customs_location ? <>
                 <Text style={s.fieldLabel}>GÜMRÜK</Text>
                 <Text style={s.fieldValue}>{load.customs_location}</Text>
+                <Pressable
+                  style={s.addressCopyButton}
+                  onPress={() => copyAddress('Gümrük adresi', load.customs_location)}
+                >
+                  <Text style={s.addressCopyButtonText}>GÜMRÜK ADRESİNİ KOPYALA</Text>
+                </Pressable>
               </> : null}
 
               <View style={s.details}>
@@ -362,11 +539,12 @@ export default function DriverScreen() {
                 <Text style={s.description}>{load.cargo_description}</Text>
               ) : null}
 
-              {load.pickup_at ? (
-                <Text style={s.date}>
-                  Yükleme tarihi: {new Date(load.pickup_at).toLocaleString('tr-TR')}
-                </Text>
-              ) : null}
+              <Text style={s.date}>
+                Yükleme tarihi: {formatTurkishDateTime(load.pickup_at)}
+              </Text>
+              <Text style={s.date}>
+                Teslimat tarihi: {formatTurkishDateTime(load.delivery_at)}
+              </Text>
 
               <View style={s.evidenceSection}>
                 <Text style={s.evidenceTitle}>BELGELER VE ONAY DURUMLARI</Text>
@@ -501,6 +679,8 @@ const s = StyleSheet.create({
   status: { color: '#9A6A12', fontSize: 13, fontWeight: '800', marginTop: 7 },
   fieldLabel: { color: '#8995A5', fontSize: 10, fontWeight: '900', marginTop: 12 },
   fieldValue: { color: '#24364B', fontSize: 14, fontWeight: '600', marginTop: 4, lineHeight: 20 },
+  addressCopyButton: { backgroundColor: '#C89535', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 8, alignItems: 'center', alignSelf: 'flex-start', marginTop: 9 },
+  addressCopyButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
   details: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 16 },
   detail: { color: '#24364B', fontSize: 13, fontWeight: '700' },
   description: { color: '#68768A', fontSize: 13, marginTop: 12 },

@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import { Platform } from 'react-native';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
-const hasWindow = typeof window !== 'undefined';
+const isServer = Platform.OS === 'web' && typeof window === 'undefined';
 
 const memoryStorage = {
   getItem: async (_key: string): Promise<string | null> => null,
@@ -16,9 +17,9 @@ export const supabase = createClient(
   supabaseAnonKey || 'placeholder-anon-key',
   {
     auth: {
-      storage: hasWindow ? AsyncStorage : memoryStorage,
-      autoRefreshToken: hasWindow,
-      persistSession: hasWindow,
+      storage: isServer ? memoryStorage : AsyncStorage,
+      autoRefreshToken: !isServer,
+      persistSession: !isServer,
       detectSessionInUrl: false,
     },
   }

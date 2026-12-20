@@ -6,6 +6,21 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+import { WebView } from 'react-native-webview';
+
+type LiveVehicleLocation = {
+  vehicle_id: string;
+  plate_number: string;
+  driver_name: string;
+  company_name: string;
+  latitude: number;
+  longitude: number;
+  accuracy_m: number | null;
+  speed_mps: number | null;
+  heading_deg: number | null;
+  recorded_at: string;
+  load_id: string;
+};
 
 type AdminVehicle = {
   id: string;
@@ -117,6 +132,7 @@ const menu = [
   'Taşıyıcı Başvuruları',
   'Sürücüler',
   'Araçlar',
+  'Canlı GPS Takibi',
   'Belgeler',
   'Ödemeler',
   'Ayarlar',
@@ -133,6 +149,7 @@ export default function AdminScreen() {
   const [loads, setLoads] = useState<AdminLoad[]>([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [documents, setDocuments] = useState<AdminDocument[]>([]);
+  const [liveLocations, setLiveLocations] = useState<LiveVehicleLocation[]>([]);
   const [documentReasons, setDocumentReasons] = useState<Record<string, string>>({});
 
 
@@ -141,6 +158,7 @@ export default function AdminScreen() {
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [pickupAddressEdits, setPickupAddressEdits] = useState<Record<string, string>>({});
   const [deliveryAddressEdits, setDeliveryAddressEdits] = useState<Record<string, string>>({});
+  const [customsLocationEdits, setCustomsLocationEdits] = useState<Record<string, string>>({});
   const [showLoadForm, setShowLoadForm] = useState(false);
   const [loadPickup, setLoadPickup] = useState('');
   const [loadDelivery, setLoadDelivery] = useState('');
@@ -189,6 +207,18 @@ export default function AdminScreen() {
     verify();
     return () => { active = false; };
   }, []);
+
+  async function loadLiveLocations() {
+    setLoading(true);
+    setError('');
+    const { data, error: fetchError } = await supabase.rpc('get_live_vehicle_locations');
+    if (fetchError) {
+      setError('GPS konumları yüklenemedi: ' + fetchError.message);
+    } else {
+      setLiveLocations((data || []) as LiveVehicleLocation[]);
+    }
+    setLoading(false);
+  }
 
   async function loadLoads() {
     setLoading(true);
@@ -464,6 +494,7 @@ export default function AdminScreen() {
   async function saveLoadAddresses(loadId: string) {
     const pickup = pickupAddressEdits[loadId]?.trim() || '';
     const delivery = deliveryAddressEdits[loadId]?.trim() || '';
+    const customs = customsLocationEdits[loadId]?.trim() || null;
 
     if (pickup.length == 0 || delivery.length == 0) {
       Alert.alert('Eksik adres', 'Alış ve teslimat adreslerinin ikisini de girin.');
@@ -475,6 +506,7 @@ export default function AdminScreen() {
       p_load_id: loadId,
       p_pickup_address: pickup,
       p_delivery_address: delivery,
+      p_customs_location: customs,
     });
     setLoading(false);
 
@@ -483,7 +515,7 @@ export default function AdminScreen() {
       return;
     }
 
-    Alert.alert('Başarılı', 'Alış ve teslimat adresleri kaydedildi.');
+    Alert.alert('Başarılı', 'Alış, gümrük ve teslimat adresleri kaydedildi.');
     await loadLoads();
   }
 
@@ -728,6 +760,8 @@ export default function AdminScreen() {
       loadPayments();
     } else if (activePage === 'Belgeler') {
       loadDocuments();
+    } else if (activePage === 'Canlı GPS Takibi') {
+      loadLiveLocations();
     }
   }, [activePage]);
 
@@ -773,6 +807,57 @@ export default function AdminScreen() {
       ]
     );
   }
+
+
+  const mapHtml = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+      <style>
+        html, body, #map { height:100%; margin:0; padding:0; }
+      </style>
+    </head>
+    <body>
+      <div id="map"></div>
+      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+      <script>
+        const map = L.map('map').setView([39.0, 35.0], 6);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+
+        const locations = ${JSON.stringify(liveLocations)};
+        const bounds = [];
+
+        function safe(value) {
+          return String(value ?? '').replace(/[&<>"']/g, c => ({
+            '&':'&amp;', '<':'&lt;', '>':'&gt;',
+            '"':'&quot;', "'":'&#39;'
+          }[c]));
+        }
+
+        locations.forEach(item => {
+          const lat = Number(item.latitude);
+          const lng = Number(item.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+          const marker = L.marker([lat, lng]).addTo(map);
+          marker.bindPopup(
+            '<b>' + safe(item.plate_number) + '</b><br>' +
+            safe(item.driver_name) + '<br>' +
+            safe(item.company_name) + '<br>' +
+            'Son kayıt: ' + safe(new Date(item.recorded_at).toLocaleString('tr-TR'))
+          );
+          bounds.push([lat, lng]);
+        });
+
+        if (bounds.length) map.fitBounds(bounds, {padding:[25,25], maxZoom:12});
+      </script>
+    </body>
+    </html>
+  `;
 
   if (checking) {
     return (
@@ -826,6 +911,7 @@ export default function AdminScreen() {
               else if (activePage === 'Taşıyıcı Firmalar') loadCompanies();
               else if (activePage === 'Ödemeler') loadPayments();
               else if (activePage === 'Belgeler') loadDocuments();
+              else if (activePage === 'Canlı GPS Takibi') loadLiveLocations();
             }}
             tintColor="#D9A441"
           />
@@ -1085,15 +1171,22 @@ export default function AdminScreen() {
                     </Pressable>
                   )}
 
-                  {load.carrier_offer_status === 'accepted' && (load.status === 'created' || load.status === 'rejected') && (
+                  {load.carrier_offer_status === 'accepted' && (
                     <View>
-                      <Text style={s.sectionTitle}>Ayrıntılı alış ve teslimat adresleri</Text>
-                      <TextInput style={s.input} placeholder="Tam alış adresi (sokak, bina, posta kodu)" value={pickupAddressEdits[load.id] ?? ''} onChangeText={value => setPickupAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
-                      <TextInput style={s.input} placeholder="Tam teslimat adresi (sokak, bina, posta kodu)" value={deliveryAddressEdits[load.id] ?? ''} onChangeText={value => setDeliveryAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
-                      <Pressable style={s.primaryButton} onPress={() => saveLoadAddresses(load.id)} disabled={loading}>
-                        <Text style={s.buttonText}>ADRESLERİ KAYDET</Text>
-                      </Pressable>
-                      <Text style={s.sectionTitle}>Sürücü seçin</Text>
+                      {(load.status === 'created' || load.status === 'rejected' || load.status === 'assigned') && (
+                        <>
+                          <Text style={s.sectionTitle}>Ayrıntılı alış ve teslimat adresleri</Text>
+                          <TextInput style={s.input} placeholder="Tam alış adresi (sokak, bina, posta kodu)" value={pickupAddressEdits[load.id] ?? load.pickup_address ?? ''} onChangeText={value => setPickupAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <TextInput style={s.input} placeholder="Tam teslimat adresi (sokak, bina, posta kodu)" value={deliveryAddressEdits[load.id] ?? load.delivery_address ?? ''} onChangeText={value => setDeliveryAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <TextInput style={s.input} placeholder="Gümrük konumu (isteğe bağlı)" value={customsLocationEdits[load.id] ?? load.customs_location ?? ''} onChangeText={value => setCustomsLocationEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <Pressable style={s.primaryButton} onPress={() => saveLoadAddresses(load.id)} disabled={loading}>
+                            <Text style={s.buttonText}>ADRESLERİ KAYDET</Text>
+                          </Pressable>
+                        </>
+                      )}
+                      {(load.status === 'created' || load.status === 'rejected') && (
+                        <>
+                          <Text style={s.sectionTitle}>Sürücü seçin</Text>
                       {drivers.filter(driver => driver.company_id === load.carrier_company_id && driver.active).map(driver => (
                         <Pressable
                           key={driver.id}
@@ -1117,9 +1210,11 @@ export default function AdminScreen() {
                         </Pressable>
                       ))}
 
-                      <Pressable style={s.primaryButton} onPress={() => assignLoad(load.id)} disabled={loading}>
-                        <Text style={s.buttonText}>SÜRÜCÜ VE ARACI ATA</Text>
-                      </Pressable>
+                          <Pressable style={s.primaryButton} onPress={() => assignLoad(load.id)} disabled={loading}>
+                            <Text style={s.buttonText}>SÜRÜCÜ VE ARACI ATA</Text>
+                          </Pressable>
+                        </>
+                      )}
                     </View>
                   )}
                 </View>
@@ -1293,6 +1388,60 @@ export default function AdminScreen() {
                   </View>
                 </View>
               ))
+            )}
+          </>
+        )}
+
+        {activePage === 'Canlı GPS Takibi' && (
+          <>
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Canlı araç haritası</Text>
+              <Text style={s.description}>
+                Aktif seferinde GPS takibini açmış araçların son gönderdiği konumlar.
+              </Text>
+              <WebView
+                originWhitelist={['*']}
+                source={{ html: mapHtml }}
+                javaScriptEnabled
+                domStorageEnabled
+                style={{ height: 360, marginTop: 14, borderRadius: 10 }}
+              />
+              <Text style={s.detail}>
+                Haritada görünen araç: {liveLocations.length}
+              </Text>
+              <Pressable
+                style={s.primaryButton}
+                onPress={loadLiveLocations}
+                disabled={loading}
+              >
+                <Text style={s.buttonText}>
+                  {loading ? 'YÜKLENİYOR...' : 'KONUMLARI YENİLE'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {Boolean(error) && <Text style={s.error}>{error}</Text>}
+
+            {liveLocations.map(item => (
+              <View key={item.vehicle_id} style={s.card}>
+                <Text style={s.cardTitle}>{item.plate_number}</Text>
+                <Text style={s.detail}>Sürücü: {item.driver_name}</Text>
+                <Text style={s.detail}>Firma: {item.company_name}</Text>
+                <Text style={s.detail}>
+                  Son konum: {new Date(item.recorded_at).toLocaleString('tr-TR')}
+                </Text>
+                <Text style={s.detail}>
+                  Koordinat: {Number(item.latitude).toFixed(5)}, {Number(item.longitude).toFixed(5)}
+                </Text>
+              </View>
+            ))}
+
+            {!loading && liveLocations.length === 0 && (
+              <View style={s.card}>
+                <Text style={s.description}>
+                  Henüz GPS konumu alınmadı. Sürücü aktif seferinde GPS takibini başlattığında araç burada görünecek.
+                </Text>
+              </View>
             )}
           </>
         )}
