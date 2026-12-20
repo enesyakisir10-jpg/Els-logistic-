@@ -21,6 +21,14 @@ type DriverDetails = {
   capacity_tons?: number | null;
 };
 
+type DriverVehicleLoyalty = {
+  vehicle_id: string;
+  plate_number: string;
+  completed_load_count: number;
+  progress_count: number;
+  is_eligible: boolean;
+};
+
 type LoadEvidence = {
   id: string;
   load_id: string;
@@ -61,6 +69,8 @@ export default function DriverScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loads, setLoads] = useState<DriverLoad[]>([]);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
+  const [vehicleLoyalty, setVehicleLoyalty] = useState<DriverVehicleLoyalty | null>(null);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [error, setError] = useState('');
   const [evidence, setEvidence] = useState<LoadEvidence[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -87,6 +97,18 @@ export default function DriverScreen() {
 
       if (detailsError) throw detailsError;
       setDriverDetails(details as DriverDetails);
+      setLoyaltyLoading(true);
+      const { data: loyaltyData, error: loyaltyError } = await supabase.rpc(
+        'get_my_vehicle_loyalty'
+      );
+      if (loyaltyError) throw loyaltyError;
+      setVehicleLoyalty(
+        Array.isArray(loyaltyData) && loyaltyData.length > 0
+          ? loyaltyData[0] as DriverVehicleLoyalty
+          : null
+      );
+      setLoyaltyLoading(false);
+
 
       const { data, error: loadError } = await supabase.rpc(
         'get_my_driver_loads'
@@ -263,6 +285,38 @@ export default function DriverScreen() {
           </Text>
         </View>
 
+        <View style={s.loyaltyBox}>
+          <Text style={s.loyaltyTitle}>ARACINIZIN SADAKAT İLERLEMESİ</Text>
+          {loyaltyLoading ? (
+            <ActivityIndicator color="#D9A441" />
+          ) : !vehicleLoyalty ? (
+            <Text style={s.loyaltyInfo}>Henüz size araç atanmamış.</Text>
+          ) : (
+            <>
+              <Text style={s.loyaltyCount}>
+                {vehicleLoyalty.plate_number} · {vehicleLoyalty.completed_load_count} / 20 tamamlanmış yük
+              </Text>
+              <View style={s.loyaltyTrack}>
+                <View
+                  style={[
+                    s.loyaltyProgress,
+                    { width: `${vehicleLoyalty.progress_count * 5}%` },
+                  ]}
+                />
+              </View>
+              {vehicleLoyalty.is_eligible ? (
+                <Text style={s.loyaltySuccess}>
+                  Tebrikler, sadakat programına hak kazandınız. Bu sayede sabit hatlarda kontenjan boşluğuna göre isteğiniz doğrultusunda teklif alacaksınız.
+                </Text>
+              ) : (
+                <Text style={s.loyaltyInfo}>
+                  Hak kazanmak için {20 - vehicleLoyalty.completed_load_count} tamamlanmış yük kaldı.
+                </Text>
+              )}
+            </>
+          )}
+        </View>
+
         <View style={s.summary}>
           <Text style={s.summaryLabel}>ATANAN YÜKLER</Text>
           <Text style={s.summaryNumber}>{loads.length}</Text>
@@ -392,6 +446,49 @@ const s = StyleSheet.create({
   profileCompany: { color: '#24364B', fontSize: 14, fontWeight: '700', marginBottom: 5 },
   profileDetail: { color: '#68768A', fontSize: 13, marginTop: 5 },
   profileDivider: { height: 1, backgroundColor: '#E3E8EF', marginVertical: 14 },
+  loyaltyBox: {
+    backgroundColor: '#FFF9EC',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#F0DDAF',
+  },
+  loyaltyTitle: {
+    color: '#10243E',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  loyaltyCount: {
+    color: '#68768A',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 8,
+    marginBottom: 9,
+  },
+  loyaltyTrack: {
+    height: 9,
+    backgroundColor: '#E4E9F0',
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  loyaltyProgress: {
+    height: '100%',
+    backgroundColor: '#D9A441',
+    borderRadius: 8,
+  },
+  loyaltyInfo: {
+    color: '#68768A',
+    fontSize: 11,
+    marginTop: 8,
+  },
+  loyaltySuccess: {
+    color: '#267044',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 18,
+    marginTop: 9,
+  },
   summary: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 18, marginBottom: 16 },
   summaryLabel: { color: '#68768A', fontSize: 12, fontWeight: '800' },
   summaryNumber: { color: '#10243E', fontSize: 30, fontWeight: '900', marginTop: 5 },

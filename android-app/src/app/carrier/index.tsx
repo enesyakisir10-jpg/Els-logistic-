@@ -26,6 +26,14 @@ type CompanyVehicle = {
   manufacture_year?: number | null;
 };
 
+type VehicleLoyalty = {
+  vehicle_id: string;
+  plate_number: string;
+  completed_load_count: number;
+  progress_count: number;
+  is_eligible: boolean;
+};
+
 type CompanyDriver = {
   profile_id: string;
   full_name: string | null;
@@ -69,6 +77,8 @@ export default function CarrierScreen() {
   const [rejectingOffer, setRejectingOffer] = useState<Offer | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicle[]>([]);
+  const [vehicleLoyalty, setVehicleLoyalty] = useState<VehicleLoyalty[]>([]);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [companyDrivers, setCompanyDrivers] = useState<CompanyDriver[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
@@ -110,6 +120,22 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     if (vehicles.length === 1) {
       setSelectedVehicleId(vehicles[0].id);
     }
+  }
+
+  async function loadVehicleLoyalty() {
+    setLoyaltyLoading(true);
+
+    const { data, error: loyaltyError } = await supabase.rpc(
+      'get_my_vehicle_loyalty'
+    );
+
+    if (loyaltyError) {
+      setError('Sadakat bilgileri yüklenemedi: ' + loyaltyError.message);
+    } else {
+      setVehicleLoyalty((data || []) as VehicleLoyalty[]);
+    }
+
+    setLoyaltyLoading(false);
   }
 
   async function loadCompanyDrivers() {
@@ -199,6 +225,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
         if (active) {
           await loadCompanyVehicles(profile.company_id);
+          await loadVehicleLoyalty();
           await loadCompanyDrivers();
           await loadOffers();
         }
@@ -519,7 +546,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         refreshControl={
           <RefreshControl
             refreshing={loading}
-            onRefresh={() => void loadOffers()}
+            onRefresh={() => { void loadOffers(); void loadVehicleLoyalty(); }}
             tintColor="#D9A441"
           />
         }
@@ -580,6 +607,45 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         <Text style={s.detail}>{vehicle.brand || ''} {vehicle.model || ''}</Text>
         <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? '-'} ton</Text>
         {!!vehicle.trailer_plate && <Text style={s.detail}>Dorse: {vehicle.trailer_plate}</Text>}
+
+        {loyaltyLoading ? (
+          <ActivityIndicator color="#D9A441" />
+        ) : (() => {
+          const loyalty = vehicleLoyalty.find(
+            item => item.vehicle_id === vehicle.id
+          );
+
+          if (!loyalty) {
+            return <Text style={s.loyaltyInfo}>Sadakat bilgisi bulunamadı.</Text>;
+          }
+
+          return (
+            <View style={s.loyaltyBox}>
+              <Text style={s.loyaltyTitle}>SADAKAT PROGRAMI</Text>
+              <Text style={s.loyaltyCount}>
+                {loyalty.completed_load_count} / 20 tamamlanmış yük
+              </Text>
+              <View style={s.loyaltyTrack}>
+                <View
+                  style={[
+                    s.loyaltyProgress,
+                    { width: `${loyalty.progress_count * 5}%` },
+                  ]}
+                />
+              </View>
+              {loyalty.is_eligible ? (
+                <Text style={s.loyaltySuccess}>
+                  Tebrikler, sadakat programına hak kazandınız. Bu sayede sabit hatlarda kontenjan boşluğuna göre isteğiniz doğrultusunda teklif alacaksınız.
+                </Text>
+              ) : (
+                <Text style={s.loyaltyInfo}>
+                  Hak kazanmak için {20 - loyalty.completed_load_count} tamamlanmış yük kaldı.
+                </Text>
+              )}
+            </View>
+          );
+        })()}
+
         <Pressable
           style={s.vehicleOption}
           onPress={() => startEditVehicle(vehicle)}
@@ -1029,6 +1095,50 @@ const s = StyleSheet.create({
     color: '#68768A',
     fontSize: 12,
     marginBottom: 12,
+  },
+  loyaltyBox: {
+    marginTop: 12,
+    marginBottom: 10,
+    padding: 12,
+    backgroundColor: '#FFF9EC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#F0DDAF',
+  },
+  loyaltyTitle: {
+    color: '#10243E',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  loyaltyCount: {
+    color: '#68768A',
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 7,
+    marginBottom: 8,
+  },
+  loyaltyTrack: {
+    height: 9,
+    backgroundColor: '#E4E9F0',
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  loyaltyProgress: {
+    height: '100%',
+    backgroundColor: '#D9A441',
+    borderRadius: 8,
+  },
+  loyaltyInfo: {
+    color: '#68768A',
+    fontSize: 11,
+    marginTop: 8,
+  },
+  loyaltySuccess: {
+    color: '#267044',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 18,
+    marginTop: 9,
   },
   driverCard: {
     backgroundColor: '#F8FAFC',
