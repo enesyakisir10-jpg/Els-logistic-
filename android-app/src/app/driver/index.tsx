@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  View, Text, StyleSheet, ActivityIndicator,
+  View, Text, StyleSheet, ActivityIndicator, Modal,
   ScrollView, Pressable, RefreshControl, TextInput, Alert
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -103,6 +103,8 @@ export default function DriverScreen() {
   const [checking, setChecking] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loads, setLoads] = useState<DriverLoad[]>([]);
+  const [loadTab, setLoadTab] = useState<'active' | 'history'>('active');
+  const [selectedHistoryLoad, setSelectedHistoryLoad] = useState<DriverLoad | null>(null);
   const [highlightedLoadId, setHighlightedLoadId] = useState<string | null>(null);
   const [loadsLoaded, setLoadsLoaded] = useState(false);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
@@ -315,6 +317,13 @@ export default function DriverScreen() {
     fetchLoads();
   };
 
+  const activeLoads = loads.filter(load =>
+    ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status)
+  );
+  const completedLoads = loads.filter(load =>
+    ['delivered', 'completed'].includes(load.status)
+  );
+
   const activeLoad = loads.some(load =>
     ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status)
   );
@@ -505,9 +514,30 @@ export default function DriverScreen() {
           </Text>
         </View>
 
+        <View style={s.loadTabs}>
+          <Pressable
+            style={[s.loadTab, loadTab === 'active' && s.loadTabActive]}
+            onPress={() => setLoadTab('active')}
+          >
+            <Text style={[s.loadTabText, loadTab === 'active' && s.loadTabTextActive]}>
+              AKTİF YÜKLER ({activeLoads.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[s.loadTab, loadTab === 'history' && s.loadTabActive]}
+            onPress={() => setLoadTab('history')}
+          >
+            <Text style={[s.loadTabText, loadTab === 'history' && s.loadTabTextActive]}>
+              TESLİM EDİLENLER ({completedLoads.length})
+            </Text>
+          </Pressable>
+        </View>
+
+        {loadTab === 'active' ? (
+          <>
         <View style={s.summary}>
-          <Text style={s.summaryLabel}>ATANAN YÜKLER</Text>
-          <Text style={s.summaryNumber}>{loads.length}</Text>
+          <Text style={s.summaryLabel}>AKTİF YÜKLER</Text>
+          <Text style={s.summaryNumber}>{activeLoads.length}</Text>
         </View>
 
         {error ? (
@@ -517,13 +547,13 @@ export default function DriverScreen() {
               <Text style={s.retryText}>TEKRAR DENE</Text>
             </Pressable>
           </View>
-        ) : loads.length === 0 ? (
+        ) : activeLoads.length === 0 ? (
           <View style={s.empty}>
             <Text style={s.emptyTitle}>Henüz atanmış yük yok</Text>
             <Text style={s.emptyText}>Size bir taşıma görevi atandığında burada görünecek.</Text>
           </View>
         ) : (
-          loads.map((load) => (
+          activeLoads.map((load) => (
             <View key={load.id} style={[s.card, highlightedLoadId === load.id && s.highlightedCard]}>
               <View style={s.cardTop}>
                 <Text style={s.loadNumber}>Yük: {load.load_number || 'Numara bekleniyor'}</Text>
@@ -631,6 +661,117 @@ export default function DriverScreen() {
           ))
         )}
 
+
+          </>
+        ) : (
+          <>
+            <View style={s.summary}>
+              <Text style={s.summaryLabel}>TAMAMLANAN YÜKLER</Text>
+              <Text style={s.summaryNumber}>{completedLoads.length}</Text>
+            </View>
+
+            {completedLoads.length === 0 ? (
+              <View style={s.empty}>
+                <Text style={s.emptyTitle}>Henüz teslim edilmiş yük yok</Text>
+                <Text style={s.emptyText}>
+                  Teslim edilen seferleriniz burada görünecek.
+                </Text>
+              </View>
+            ) : completedLoads.map(load => (
+              <Pressable
+                key={load.id}
+                style={s.historyRow}
+                onPress={() => setSelectedHistoryLoad(load)}
+              >
+                <View style={s.historyRowTop}>
+                  <Text style={s.historyNumber}>
+                    {load.load_number || 'Yük numarası bekleniyor'}
+                  </Text>
+                  <Text style={s.historyStatus}>
+                    {statusNames[load.status] || load.status}
+                  </Text>
+                </View>
+                <Text style={s.historyRoute} numberOfLines={2}>
+                  {load.pickup_address || 'Belirtilmedi'} → {load.delivery_address || 'Belirtilmedi'}
+                </Text>
+                <Text style={s.historyMeta}>
+                  Teslimat: {formatTurkishDateTime(load.delivery_at)}
+                </Text>
+                <Text style={s.historyMeta}>Detayları görmek için dokunun</Text>
+              </Pressable>
+            ))}
+
+            <Modal
+              visible={selectedHistoryLoad !== null}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setSelectedHistoryLoad(null)}
+            >
+              <View style={s.historyModalBackdrop}>
+                <View style={s.historyModalCard}>
+                  <ScrollView>
+                    <Text style={s.historyModalTitle}>TAMAMLANAN YÜK DETAYI</Text>
+                    <Text style={s.historyNumber}>
+                      {selectedHistoryLoad?.load_number || 'Yük'}
+                    </Text>
+                    <Text style={s.historyStatus}>
+                      {selectedHistoryLoad ? statusNames[selectedHistoryLoad.status] || selectedHistoryLoad.status : ''}
+                    </Text>
+
+                    <Text style={s.fieldLabel}>YÜKLEME ADRESİ</Text>
+                    <Text style={s.fieldValue}>{selectedHistoryLoad?.pickup_address || 'Belirtilmedi'}</Text>
+
+                    <Text style={s.fieldLabel}>TESLİMAT ADRESİ</Text>
+                    <Text style={s.fieldValue}>{selectedHistoryLoad?.delivery_address || 'Belirtilmedi'}</Text>
+
+                    {selectedHistoryLoad?.customs_location ? (
+                      <>
+                        <Text style={s.fieldLabel}>GÜMRÜK</Text>
+                        <Text style={s.fieldValue}>{selectedHistoryLoad.customs_location}</Text>
+                      </>
+                    ) : null}
+
+                    <Text style={s.fieldLabel}>YÜK BİLGİSİ</Text>
+                    <Text style={s.fieldValue}>{selectedHistoryLoad?.cargo_type || 'Belirtilmedi'}</Text>
+                    <Text style={s.fieldValue}>
+                      Tonaj: {selectedHistoryLoad?.tonnage ?? 'Belirtilmedi'} ton
+                    </Text>
+                    {selectedHistoryLoad?.cargo_description ? (
+                      <Text style={s.fieldValue}>{selectedHistoryLoad.cargo_description}</Text>
+                    ) : null}
+
+                    <Text style={s.fieldLabel}>TARİHLER</Text>
+                    <Text style={s.fieldValue}>
+                      Yükleme: {formatTurkishDateTime(selectedHistoryLoad?.pickup_at ?? null)}
+                    </Text>
+                    <Text style={s.fieldValue}>
+                      Teslimat: {formatTurkishDateTime(selectedHistoryLoad?.delivery_at ?? null)}
+                    </Text>
+
+                    <Text style={s.fieldLabel}>BELGE VE ONAY DURUMLARI</Text>
+                    {selectedHistoryLoad && evidence.filter(item => item.load_id === selectedHistoryLoad.id).length > 0 ? (
+                      evidence.filter(item => item.load_id === selectedHistoryLoad.id).map(item => (
+                        <Text key={item.id} style={s.evidenceStatus}>
+                          {item.evidence_type}: {item.review_status === 'approved' ? 'Onaylandı' : item.review_status === 'rejected' ? `Reddedildi – ${item.rejection_reason || 'Yeniden yükleyin'}` : 'Yönetici onayı bekleniyor'}
+                        </Text>
+                      ))
+                    ) : (
+                      <Text style={s.historyMeta}>Kayıtlı belge bulunmuyor.</Text>
+                    )}
+                  </ScrollView>
+
+                  <Pressable
+                    style={s.historyCloseButton}
+                    onPress={() => setSelectedHistoryLoad(null)}
+                  >
+                    <Text style={s.uploadButtonText}>KAPAT</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </Modal>
+          </>
+        )}
+
         <Pressable style={s.refreshButton} onPress={onRefresh}>
           <Text style={s.refreshText}>YÜKLERİ YENİLE</Text>
         </Pressable>
@@ -728,4 +869,93 @@ const s = StyleSheet.create({
   retryText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
   refreshButton: { backgroundColor: '#10243E', padding: 15, borderRadius: 10, alignItems: 'center', marginTop: 8 },
   refreshText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+
+  loadTabs: {
+    flexDirection: 'row',
+    backgroundColor: '#E7ECF3',
+    borderRadius: 10,
+    padding: 4,
+    marginBottom: 16,
+  },
+  loadTab: {
+    flex: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 5,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  loadTabActive: { backgroundColor: '#10243E' },
+  loadTabText: {
+    color: '#526176',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  loadTabTextActive: { color: '#FFFFFF' },
+  historyRow: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    padding: 13,
+    marginBottom: 9,
+    borderWidth: 1,
+    borderColor: '#E4E9F0',
+  },
+  historyRowTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  historyNumber: {
+    color: '#10243E',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  historyStatus: {
+    color: '#267044',
+    backgroundColor: '#E5F4EA',
+    fontSize: 9,
+    fontWeight: '900',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  historyRoute: {
+    color: '#34445A',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  historyMeta: {
+    color: '#68768A',
+    fontSize: 11,
+    marginTop: 7,
+  },
+  historyModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 18,
+  },
+  historyModalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 20,
+    width: '100%',
+    maxHeight: '85%',
+  },
+  historyModalTitle: {
+    color: '#9A6A12',
+    fontSize: 11,
+    fontWeight: '900',
+    marginBottom: 12,
+  },
+  historyCloseButton: {
+    backgroundColor: '#10243E',
+    padding: 14,
+    borderRadius: 9,
+    alignItems: 'center',
+    marginTop: 14,
+  },
 });
