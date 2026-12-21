@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  View,
+import {View,
   Text,
   StyleSheet,
   ActivityIndicator,
@@ -9,11 +8,13 @@ import {
   RefreshControl,
   Alert,
   Modal,
-  TextInput,
-} from 'react-native';
+  TextInput} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+import { useTranslations } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import LanguageSelector from '../../components/LanguageSelector';
 import * as Notifications from 'expo-notifications';
 
 type CompanyVehicle = {
@@ -89,6 +90,8 @@ type CompletedCarrierLoad = {
 
 export default function CarrierScreen() {
   const router = useRouter();
+  const { language } = useLanguage();
+  const t = useTranslations(language);
 
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -139,7 +142,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       .order('created_at', { ascending: false });
 
     if (vehicleError) {
-      setError('Firma araçları yüklenemedi: ' + vehicleError.message);
+      setError(t.vehicleLoadError + ': ' + vehicleError.message);
       return;
     }
 
@@ -159,7 +162,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     );
 
     if (loyaltyError) {
-      setError('Sadakat bilgileri yüklenemedi: ' + loyaltyError.message);
+      setError(t.loyaltyLoadError + ': ' + loyaltyError.message);
     } else {
       setVehicleLoyalty((data || []) as VehicleLoyalty[]);
     }
@@ -175,7 +178,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     );
 
     if (driversError) {
-      setError('Sürücü listesi yüklenemedi: ' + driversError.message);
+      setError(t.driversLoadError + ': ' + driversError.message);
     } else {
       setCompanyDrivers((data || []) as CompanyDriver[]);
     }
@@ -200,16 +203,16 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     );
 
     if (assignmentError) {
-      setError('Araç ataması yapılamadı: ' + assignmentError.message);
+      setError(t.assignmentError + ': ' + assignmentError.message);
     } else if (data?.success) {
       setNotice(
         vehicleId
-          ? 'Araç sürücüye başarıyla atandı.'
-          : 'Sürücünün araç ataması kaldırıldı.'
+          ? t.vehicleAssigned
+          : t.assignmentRemoved
       );
       await loadCompanyDrivers();
     } else {
-      setError('Araç atama işlemi doğrulanamadı.');
+      setError(t.assignmentVerifyError);
     }
 
     setAssigningDriverId(null);
@@ -220,7 +223,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     const vehicleId = selectedLoadVehicles[loadId];
 
     if (!driverProfileId || !vehicleId) {
-      Alert.alert('Eksik seçim', 'Bir sürücü ve araç seçmelisiniz.');
+      Alert.alert(t.missingSelection, t.selectDriverVehicle);
       return;
     }
 
@@ -238,9 +241,9 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     );
 
     if (assignmentError) {
-      setError('Sürücü ve araç atanamadı: ' + assignmentError.message);
+      setError(t.driverVehicleAssignError + ': ' + assignmentError.message);
     } else {
-      setNotice(`${loadNumber} numaralı yüke sürücü ve araç atandı.`);
+      setNotice(`${loadNumber} ${t.loadAssigned}`);
       setSelectedLoadDrivers(prev => {
         const next = { ...prev };
         delete next[loadId];
@@ -267,7 +270,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     ]);
 
     if (offersResult.error) {
-      setError('Teklifler yüklenemedi: ' + offersResult.error.message);
+      setError(t.offersLoadError + ': ' + offersResult.error.message);
     } else {
       setOffers((offersResult.data || []) as Offer[]);
     }
@@ -275,7 +278,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     if (historyResult.error) {
       setError(previous =>
         (previous ? previous + '\\n' : '') +
-        'Tamamlanan yük geçmişi yüklenemedi: ' + historyResult.error.message
+        t.historyLoadError + ': ' + historyResult.error.message
       );
     } else {
       setCompletedLoads((historyResult.data || []) as CompletedCarrierLoad[]);
@@ -372,12 +375,12 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     );
 
     if (rpcError) {
-      setError('İşlem gerçekleştirilemedi: ' + rpcError.message);
+      setError(t.operationError + ': ' + rpcError.message);
     } else {
       setNotice(
         accept
-          ? `${offer.load_number} numaralı yük kabul edildi.`
-          : `${offer.load_number} numaralı yük reddedildi.`
+          ? `${offer.load_number} ${t.loadAccepted}`
+          : `${offer.load_number} ${t.loadRejected}`
       );
 
       setRejectingOffer(null);
@@ -390,10 +393,10 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
   function confirmAccept(offer: Offer) {
     Alert.alert(
-      'Yük teklifini kabul et',
-      `${offer.load_number} numaralı yükü ${offer.agreed_price} ${offer.currency} fiyatla kabul etmek istiyor musunuz?`,
+      t.acceptOfferTitle,
+      `${offer.load_number} ${t.acceptOfferQuestion} ${offer.agreed_price} ${offer.currency}`,
       [
-        { text: 'Vazgeç', style: 'cancel' },
+        { text: t.giveUp, style: 'cancel' },
         {
           text: 'Kabul et',
           onPress: () => {
@@ -408,7 +411,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     if (!rejectingOffer) return;
 
     if (rejectionReason.trim().length < 3) {
-      Alert.alert('Eksik bilgi', 'Lütfen en az 3 karakterlik ret nedeni yazın.');
+      Alert.alert(t.missingSelection, t.rejectReasonRequired);
       return;
     }
 
@@ -424,7 +427,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       driverName.trim().length < 2 ||
       !driverEmail.includes('@')
     ) {
-      Alert.alert('Eksik bilgi', 'Sürücü adı ve geçerli e-posta adresi gerekli.');
+      Alert.alert(t.missingSelection, t.driverDetailsRequired);
       return;
     }
 
@@ -446,19 +449,19 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setDriverInviteLoading(false);
 
     if (rpcError) {
-      setError('Davet oluşturulamadı: ' + rpcError.message);
+      setError(t.inviteCreateError + ': ' + rpcError.message);
       return;
     }
 
     const invitation = Array.isArray(data) ? data[0] : data;
 
     if (!invitation?.invitation_token) {
-      setError('Davet oluşturuldu ancak davet kodu alınamadı.');
+      setError(t.inviteCodeError);
       return;
     }
 
     setDriverInviteToken(invitation.invitation_token);
-    setNotice('Sürücü daveti oluşturuldu. Kodu sürücüyle paylaşın.');
+    setNotice(t.inviteCreated);
     await loadCompanyDrivers();
   }
 
@@ -476,12 +479,12 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
   function confirmDeactivateVehicle(vehicle: CompanyVehicle) {
     Alert.alert(
-      'Aracı pasifleştir',
-      `${vehicle.plate_number} plakalı araç pasifleştirilecek. Geçmiş taşıma kayıtları korunacaktır.`,
+      t.deactivateVehicleTitle,
+      `${vehicle.plate_number} ${t.deactivateVehicleQuestion}`,
       [
-        { text: 'Vazgeç', style: 'cancel' },
+        { text: t.giveUp, style: 'cancel' },
         {
-          text: 'Pasifleştir',
+          text: t.deactivate,
           style: 'destructive',
           onPress: () => void deactivateCompanyVehicle(vehicle),
         },
@@ -498,7 +501,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     if (!user) {
       setVehicleSaving(false);
-      setError('Oturum bulunamadı. Yeniden giriş yapın.');
+      setError(t.sessionMissing);
       return;
     }
 
@@ -510,7 +513,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     if (profileError || !profile?.company_id || profile.role !== 'carrier' || !profile.active) {
       setVehicleSaving(false);
-      setError('Aktif taşıyıcı firma bilgisi doğrulanamadı.');
+      setError(t.carrierVerifyError);
       return;
     }
 
@@ -524,7 +527,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setVehicleSaving(false);
 
     if (updateError) {
-      setError('Araç pasifleştirilemedi: ' + updateError.message);
+      setError(t.deactivateError + ': ' + updateError.message);
       return;
     }
 
@@ -532,7 +535,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       setSelectedVehicleId('');
     }
 
-    setNotice('Araç pasifleştirildi.');
+    setNotice(t.vehicleDeactivated);
     await loadCompanyVehicles(profile.company_id);
   }
 
@@ -542,17 +545,17 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     const year = Number(vehicleYear);
 
     if (!plate) {
-      Alert.alert('Eksik bilgi', 'Araç plakası zorunludur.');
+      Alert.alert(t.missingSelection, t.plateRequired);
       return;
     }
 
     if (!vehicleCapacity || !Number.isFinite(capacity) || capacity <= 0) {
-      Alert.alert('Hatalı bilgi', 'Geçerli bir tonaj girin.');
+      Alert.alert(t.missingSelection, t.invalidTonnage);
       return;
     }
 
     if (vehicleYear && (!Number.isInteger(year) || year < 1950 || year > new Date().getFullYear())) {
-      Alert.alert('Hatalı bilgi', 'Geçerli bir üretim yılı girin.');
+      Alert.alert(t.missingSelection, t.invalidYear);
       return;
     }
 
@@ -564,7 +567,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     if (!user) {
       setVehicleSaving(false);
-      setError('Oturum bulunamadı. Yeniden giriş yapın.');
+      setError(t.sessionMissing);
       return;
     }
 
@@ -576,7 +579,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     if (profileError || !profile?.company_id || profile.role !== 'carrier' || !profile.active) {
       setVehicleSaving(false);
-      setError('Aktif taşıyıcı firma bilgisi doğrulanamadı.');
+      setError(t.carrierVerifyError);
       return;
     }
 
@@ -607,7 +610,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setVehicleSaving(false);
 
     if (saveError) {
-      setError('Araç kaydedilemedi: ' + saveError.message);
+      setError(t.vehicleSaveError + ': ' + saveError.message);
       return;
     }
 
@@ -621,7 +624,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setVehicleYear('');
     setVehicleCapacity('');
     setVehicleFormVisible(false);
-    setNotice(wasEditing ? 'Araç bilgileri güncellendi.' : 'Araç başarıyla eklendi.');
+    setNotice(wasEditing ? t.vehicleUpdated : t.vehicleAdded);
     await loadCompanyVehicles(profile.company_id);
   }
 
@@ -645,8 +648,9 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     <View style={s.container}>
       <View style={s.header}>
         <Text style={s.brand}>LUNARIS GROUP</Text>
-        <Text style={s.headerTitle}>TAŞIYICI FİRMA PANELİ</Text>
-        <Text style={s.headerSub}>ELS LOGISTICS OPERASYON SİSTEMİ</Text>
+        <Text style={s.headerTitle}>{t.carrierPanel}</Text>
+        <Text style={s.headerSub}>{t.systemSubtitle}</Text>
+        <LanguageSelector />
       </View>
 
       <ScrollView
@@ -663,18 +667,18 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         <View style={s.summaryRow}>
           <View style={s.summaryCard}>
             <Text style={s.summaryNumber}>{pendingOffers.length}</Text>
-            <Text style={s.summaryLabel}>Bekleyen teklifler</Text>
+            <Text style={s.summaryLabel}>{t.pendingOffers}</Text>
           </View>
 
           <View style={s.summaryCard}>
             <Text style={s.summaryNumber}>{acceptedOffers.length}</Text>
-            <Text style={s.summaryLabel}>Kabul edilenler</Text>
+            <Text style={s.summaryLabel}>{t.acceptedSummary}</Text>
           </View>
         </View>
 
 <View style={s.offerCard}>
   <View style={s.sectionHeader}>
-    <Text style={s.sectionTitle}>FİRMA ARAÇLARIM</Text>
+    <Text style={s.sectionTitle}>{t.myVehicles}</Text>
     <Pressable onPress={() => {
       setVehicleFormVisible(!vehicleFormVisible);
       setEditingVehicleId(null);
@@ -687,35 +691,35 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       setVehicleCapacity('');
     }}>
       <Text style={s.refreshText}>
-        {vehicleFormVisible ? 'Vazgeç' : '+ ARAÇ EKLE'}
+        {vehicleFormVisible ? t.cancel : t.addVehicleButton}
       </Text>
     </Pressable>
   </View>
 
   {vehicleFormVisible && (
     <View>
-      <TextInput value={vehiclePlate} onChangeText={setVehiclePlate} placeholder="Araç plakası *" autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleTrailerPlate} onChangeText={setVehicleTrailerPlate} placeholder="Dorse plakası" autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleBrand} onChangeText={setVehicleBrand} placeholder="Marka" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleModel} onChangeText={setVehicleModel} placeholder="Model" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleSerial} onChangeText={setVehicleSerial} placeholder="Ruhsat seri numarası" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleYear} onChangeText={setVehicleYear} placeholder="Üretim yılı" keyboardType="number-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
-      <TextInput value={vehicleCapacity} onChangeText={setVehicleCapacity} placeholder="Taşıma kapasitesi (ton) *" keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehiclePlate} onChangeText={setVehiclePlate} placeholder={t.vehiclePlate} autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleTrailerPlate} onChangeText={setVehicleTrailerPlate} placeholder={t.trailerPlate} autoCapitalize="characters" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleBrand} onChangeText={setVehicleBrand} placeholder={t.brand} style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleModel} onChangeText={setVehicleModel} placeholder={t.model} style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleSerial} onChangeText={setVehicleSerial} placeholder={t.registrationSerial} style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleYear} onChangeText={setVehicleYear} placeholder={t.manufactureYear} keyboardType="number-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleCapacity} onChangeText={setVehicleCapacity} placeholder={t.capacityInput} keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
       <Pressable style={s.acceptButton} disabled={vehicleSaving} onPress={() => void createCompanyVehicle()}>
-        {vehicleSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>{editingVehicleId ? 'ARACI GÜNCELLE' : 'ARACI KAYDET'}</Text>}
+        {vehicleSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>{editingVehicleId ? t.updateVehicle : t.saveVehicle}</Text>}
       </Pressable>
     </View>
   )}
 
   {companyVehicles.length === 0 ? (
-    <Text style={s.emptyText}>Henüz aktif aracınız bulunmuyor.</Text>
+    <Text style={s.emptyText}>{t.noActiveVehicles}</Text>
   ) : (
     companyVehicles.map(vehicle => (
       <View key={vehicle.id} style={s.driverCard}>
         <Text style={s.vehicleOptionText}>{vehicle.plate_number}</Text>
         <Text style={s.detail}>{vehicle.brand || ''} {vehicle.model || ''}</Text>
-        <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? '-'} ton</Text>
-        {!!vehicle.trailer_plate && <Text style={s.detail}>Dorse: {vehicle.trailer_plate}</Text>}
+        <Text style={s.detail}>{t.capacity}: {vehicle.capacity_tons ?? '-'} ton</Text>
+        {!!vehicle.trailer_plate && <Text style={s.detail}>{t.trailer}: {vehicle.trailer_plate}</Text>}
 
         {loyaltyLoading ? (
           <ActivityIndicator color="#D9A441" />
@@ -725,14 +729,14 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           );
 
           if (!loyalty) {
-            return <Text style={s.loyaltyInfo}>Sadakat bilgisi bulunamadı.</Text>;
+            return <Text style={s.loyaltyInfo}>{t.loyaltyInfoMissing}</Text>;
           }
 
           return (
             <View style={s.loyaltyBox}>
-              <Text style={s.loyaltyTitle}>SADAKAT PROGRAMI</Text>
+              <Text style={s.loyaltyTitle}>{t.loyaltyProgram}</Text>
               <Text style={s.loyaltyCount}>
-                {loyalty.completed_load_count} / 20 tamamlanmış yük
+                {loyalty.completed_load_count} / 20 {t.completedLoadCount}
               </Text>
               <View style={s.loyaltyTrack}>
                 <View
@@ -744,11 +748,11 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
               </View>
               {loyalty.is_eligible ? (
                 <Text style={s.loyaltySuccess}>
-                  Tebrikler, sadakat programına hak kazandınız. Bu sayede sabit hatlarda kontenjan boşluğuna göre isteğiniz doğrultusunda teklif alacaksınız.
+                  {t.loyaltyCongratsText}
                 </Text>
               ) : (
                 <Text style={s.loyaltyInfo}>
-                  Hak kazanmak için {20 - loyalty.completed_load_count} tamamlanmış yük kaldı.
+                  {t.loyaltyRemainingText} {20 - loyalty.completed_load_count} {t.loadsRemaining}
                 </Text>
               )}
             </View>
@@ -759,14 +763,14 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           style={s.vehicleOption}
           onPress={() => startEditVehicle(vehicle)}
         >
-          <Text style={s.vehicleSelectedText}>ARACI DÜZENLE</Text>
+          <Text style={s.vehicleSelectedText}>{t.editVehicle}</Text>
         </Pressable>
         <Pressable
           style={s.vehicleOption}
           disabled={vehicleSaving}
           onPress={() => confirmDeactivateVehicle(vehicle)}
         >
-          <Text style={s.vehicleSelectedText}>ARACI PASİFLEŞTİR</Text>
+          <Text style={s.vehicleSelectedText}>{t.deactivateVehicle}</Text>
         </Pressable>
       </View>
     ))
@@ -774,19 +778,19 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 </View>
 
 <View style={s.offerCard}>
-  <Text style={s.sectionTitle}>SÜRÜCÜ DAVET ET</Text>
+  <Text style={s.sectionTitle}>{t.inviteDriver}</Text>
 
   <TextInput
     value={driverName}
     onChangeText={setDriverName}
-    placeholder="Sürücünün adı ve soyadı"
+    placeholder={t.driverName}
     style={s.reasonInput}
     placeholderTextColor="#8994A3"
   />
 
-  <Text style={s.sectionTitle}>SÜRÜCÜYE ATANACAK ARAÇ</Text>
+  <Text style={s.sectionTitle}>{t.vehicleForDriver}</Text>
   {companyVehicles.length === 0 ? (
-    <Text style={s.emptyText}>Aktif araç bulunamadı.</Text>
+    <Text style={s.emptyText}>{t.noActiveVehicle}</Text>
   ) : (
     companyVehicles.map(vehicle => (
       <Pressable
@@ -805,7 +809,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           {vehicle.trailer_plate ? ` · Dorse: ${vehicle.trailer_plate}` : ''}
         </Text>
         {selectedVehicleId === vehicle.id && (
-          <Text style={s.vehicleSelectedText}>SEÇİLDİ</Text>
+          <Text style={s.vehicleSelectedText}>{t.selected}</Text>
         )}
       </Pressable>
     ))
@@ -814,7 +818,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   <TextInput
     value={driverEmail}
     onChangeText={setDriverEmail}
-    placeholder="Sürücünün e-posta adresi"
+    placeholder={t.driverEmail}
     keyboardType="email-address"
     autoCapitalize="none"
     style={s.reasonInput}
@@ -824,7 +828,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   <TextInput
     value={driverPhone}
     onChangeText={setDriverPhone}
-    placeholder="Telefon (isteğe bağlı)"
+    placeholder={t.optionalPhone}
     keyboardType="phone-pad"
     style={s.reasonInput}
     placeholderTextColor="#8994A3"
@@ -838,16 +842,16 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     {driverInviteLoading ? (
       <ActivityIndicator color="#FFFFFF" />
     ) : (
-      <Text style={s.buttonText}>SÜRÜCÜ DAVETİ OLUŞTUR</Text>
+      <Text style={s.buttonText}>{t.createDriverInvite}</Text>
     )}
   </Pressable>
 
   {!!driverInviteToken && (
     <View style={s.emptyCard}>
-      <Text style={s.emptyTitle}>SÜRÜCÜ DAVET KODU</Text>
+      <Text style={s.emptyTitle}>{t.driverInviteCode}</Text>
       <Text selectable style={s.detail}>{driverInviteToken}</Text>
       <Text style={s.infoText}>
-        Bu kodu sürücüye güvenli şekilde iletin. 7 gün geçerlidir.
+        {t.inviteCodeInfo}
       </Text>
     </View>
   )}
@@ -855,9 +859,9 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
         <View style={s.offerCard}>
           <View style={s.sectionHeader}>
-            <Text style={s.sectionTitle}>SÜRÜCÜLERİM</Text>
+            <Text style={s.sectionTitle}>{t.myDrivers}</Text>
             <Pressable onPress={() => void loadCompanyDrivers()}>
-              <Text style={s.refreshText}>Yenile</Text>
+              <Text style={s.refreshText}>{t.refresh}</Text>
             </Pressable>
           </View>
 
@@ -865,35 +869,35 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
             <ActivityIndicator size="small" color="#D9A441" />
           ) : companyDrivers.length === 0 ? (
             <Text style={s.emptyText}>
-              Henüz firmanıza kayıtlı sürücü bulunmuyor.
+              {t.noRegisteredDrivers}
             </Text>
           ) : (
             companyDrivers.map(driver => (
               <View key={driver.profile_id} style={s.driverCard}>
                 <Text style={s.vehicleOptionText}>
-                  {driver.full_name || 'İsimsiz sürücü'}
+                  {driver.full_name || t.unnamedDriver}
                 </Text>
                 {!!driver.phone && (
-                  <Text style={s.detail}>Telefon: {driver.phone}</Text>
+                  <Text style={s.detail}>{t.phoneLabel}: {driver.phone}</Text>
                 )}
                 <Text style={s.detail}>
-                  Araç: {driver.plate_number || 'Henüz atanmadı'}
+                  {t.vehicleLabel}: {driver.plate_number || t.notAssignedYet}
                 </Text>
                 <Text style={s.driverStatus}>
                   {driver.active
                     ? driver.is_available
-                      ? 'AKTİF · MÜSAİT'
-                      : 'AKTİF · MÜSAİT DEĞİL'
-                    : 'PASİF'}
+                      ? t.activeAvailable
+                      : t.activeUnavailable
+                    : t.passive}
                 </Text>
 
                 {driver.active && (
                   <View style={{ marginTop: 12 }}>
-                    <Text style={s.detail}>SÜRÜCÜYE ARAÇ ATA</Text>
+                    <Text style={s.detail}>{t.assignVehicle}</Text>
 
                     {companyVehicles.length === 0 ? (
                       <Text style={s.emptyText}>
-                        Atanabilecek aktif araç bulunmuyor.
+                        {t.noAssignableVehicle}
                       </Text>
                     ) : (
                       companyVehicles.map(vehicle => (
@@ -910,7 +914,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                         >
                           <Text style={s.vehicleOptionText}>
                             {vehicle.plate_number}
-                            {driver.vehicle_id === vehicle.id ? ' · ATANMIŞ' : ''}
+                            {driver.vehicle_id === vehicle.id ? t.assignedUpper : ''}
                           </Text>
                           <Text style={s.vehicleOptionSub}>
                             {[vehicle.brand, vehicle.model, vehicle.capacity_tons ? `${vehicle.capacity_tons} ton` : '']
@@ -930,7 +934,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                         }
                       >
                         <Text style={s.vehicleOptionText}>
-                          ARAÇ ATAMASINI KALDIR
+                          {t.removeVehicleAssignment}
                         </Text>
                       </Pressable>
                     )}
@@ -953,7 +957,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
             onPress={() => setLoadTab('active')}
           >
             <Text style={[s.loadTabText, loadTab === 'active' && s.loadTabTextActive]}>
-              Aktif Yükler ({pendingOffers.length + acceptedOffers.length})
+              {t.activeLoadsCount} ({pendingOffers.length + acceptedOffers.length})
             </Text>
           </Pressable>
           <Pressable
@@ -969,9 +973,9 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         {loadTab === 'active' ? (
           <>
         <View style={s.sectionHeader}>
-          <Text style={s.sectionTitle}>YENİ YÜK TEKLİFLERİ</Text>
+          <Text style={s.sectionTitle}>{t.newLoadOffers}</Text>
           <Pressable onPress={() => void loadOffers()}>
-            <Text style={s.refreshText}>Yenile</Text>
+            <Text style={s.refreshText}>{t.refresh}</Text>
           </Pressable>
         </View>
 
@@ -979,9 +983,9 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           <ActivityIndicator size="large" color="#D9A441" />
         ) : pendingOffers.length === 0 ? (
           <View style={s.emptyCard}>
-            <Text style={s.emptyTitle}>Bekleyen teklif yok</Text>
+            <Text style={s.emptyTitle}>{t.noPendingOffers}</Text>
             <Text style={s.emptyText}>
-              Firmanıza yeni bir yük teklifi gönderildiğinde burada görünecek.
+              {t.noNewOffersInfo}
             </Text>
           </View>
         ) : (
@@ -989,38 +993,38 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
             <View key={offer.load_id} style={[s.offerCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
               <View style={s.offerTop}>
                 <Text style={s.loadNumber}>{offer.load_number}</Text>
-                <Text style={s.pendingBadge}>YANIT BEKLİYOR</Text>
+                <Text style={s.pendingBadge}>{t.awaitingResponse}</Text>
               </View>
 
               <Text style={s.price}>
                 {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
               </Text>
-              <Text style={s.priceLabel}>Teklif edilen navlun</Text>
+              <Text style={s.priceLabel}>{t.offeredFreight}</Text>
 
               <View style={s.line} />
 
-              <Text style={s.detailLabel}>ALIŞ ŞEHRİ</Text>
+              <Text style={s.detailLabel}>{t.pickupCity}</Text>
               <Text style={s.detail}>{offer.pickup_address}</Text>
 
-              <Text style={s.detailLabel}>TESLİMAT ŞEHRİ</Text>
+              <Text style={s.detailLabel}>{t.deliveryCity}</Text>
               <Text style={s.detail}>{offer.delivery_address}</Text>
 
               {!!offer.customs_location && (
                 <>
-                  <Text style={s.detailLabel}>GÜMRÜK</Text>
+                  <Text style={s.detailLabel}>{t.customs}</Text>
                   <Text style={s.detail}>{offer.customs_location}</Text>
                 </>
               )}
 
               {!!offer.cargo_type && (
                 <Text style={s.detail}>
-                  Yük türü: {offer.cargo_type}
+                  {t.cargoTypeLabel} {offer.cargo_type}
                 </Text>
               )}
 
               {!!offer.cargo_description && (
                 <Text style={s.detail}>
-                  Açıklama: {offer.cargo_description}
+                  {t.descriptionLabel} {offer.cargo_description}
                 </Text>
               )}
 
@@ -1032,11 +1036,11 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
               {!!offer.pickup_at && (
                 <Text style={s.detail}>
-                  Yükleme tarihi: {new Date(offer.pickup_at).toLocaleString('tr-TR')}
+                  {t.loadingDateLabel} {new Date(offer.pickup_at).toLocaleString(language === 'tr' ? 'tr-TR' : language === 'ro' ? 'ro-RO' : language === 'bg' ? 'bg-BG' : language === 'pl' ? 'pl-PL' : 'en-GB')}
                 </Text>
               )}
 
-              {!!offer.delivery_at && <Text style={s.detail}>Teslimat tarihi: {new Date(offer.delivery_at).toLocaleString("tr-TR")}</Text>}
+              {!!offer.delivery_at && <Text style={s.detail}>Teslimat tarihi: {new Date(offer.delivery_at).toLocaleString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])}</Text>}
               {!!offer.response_deadline && (
                 <Text style={s.deadline}>
                   Son cevap: {new Date(offer.response_deadline).toLocaleString('tr-TR')}
@@ -1052,7 +1056,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                   {submittingId === offer.load_id ? (
                     <ActivityIndicator color="#FFFFFF" />
                   ) : (
-                    <Text style={s.buttonText}>KABUL ET</Text>
+                    <Text style={s.buttonText}>{t.accept}</Text>
                   )}
                 </Pressable>
 
@@ -1064,19 +1068,19 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                     setRejectionReason('');
                   }}
                 >
-                  <Text style={s.rejectButtonText}>REDDET</Text>
+                  <Text style={s.rejectButtonText}>{t.reject}</Text>
                 </Pressable>
               </View>
             </View>
           ))
         )}
 
-        <Text style={s.sectionTitle}>KABUL EDİLEN YÜKLER</Text>
+        <Text style={s.sectionTitle}>{t.acceptedLoadsTitle}</Text>
 
         {acceptedOffers.length === 0 ? (
           <View style={s.emptyCard}>
             <Text style={s.emptyText}>
-              Henüz kabul edilmiş yük bulunmuyor.
+              {t.noAcceptedLoadsInfo}
             </Text>
           </View>
         ) : (
@@ -1088,7 +1092,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
               <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
                 <View style={s.offerTop}>
                   <Text style={s.loadNumber}>{offer.load_number}</Text>
-                  <Text style={s.acceptedBadge}>KABUL EDİLDİ</Text>
+                  <Text style={s.acceptedBadge}>{t.acceptedUpper}</Text>
                 </View>
                 <Text style={s.price}>
                   {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
@@ -1098,15 +1102,15 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                 </Text>
 
                 {!!offer.pickup_customs_location && (
-                  <Text style={s.infoText}>Alış gümrüğü: {offer.pickup_customs_location}</Text>
+                  <Text style={s.infoText}>{t.pickupCustomsLabel} {offer.pickup_customs_location}</Text>
                 )}
                 {!!(offer.delivery_customs_location || offer.customs_location) && (
-                  <Text style={s.infoText}>Teslimat gümrüğü: {offer.delivery_customs_location || offer.customs_location}</Text>
+                  <Text style={s.infoText}>{t.deliveryCustomsLabel} {offer.delivery_customs_location || offer.customs_location}</Text>
                 )}
 
-                <Text style={[s.detailLabel, { marginTop: 14 }]}>SÜRÜCÜ SEÇ</Text>
+                <Text style={[s.detailLabel, { marginTop: 14 }]}>{t.selectDriver}</Text>
                 {availableDrivers.length === 0 ? (
-                  <Text style={s.infoText}>Müsait ve aktif sürücü bulunmuyor.</Text>
+                  <Text style={s.infoText}>{t.noAvailableDrivers}</Text>
                 ) : availableDrivers.map(driver => (
                   <Pressable
                     key={driver.profile_id}
@@ -1122,15 +1126,15 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                   >
                     <Text style={s.detail}>
                       {selectedLoadDrivers[offer.load_id] === driver.profile_id ? '✓ ' : ''}
-                      {driver.full_name || 'İsimsiz sürücü'}
+                      {driver.full_name || t.unnamedDriver}
                       {driver.phone ? ` · ${driver.phone}` : ''}
                     </Text>
                   </Pressable>
                 ))}
 
-                <Text style={[s.detailLabel, { marginTop: 14 }]}>ARAÇ SEÇ</Text>
+                <Text style={[s.detailLabel, { marginTop: 14 }]}>{t.selectVehicle}</Text>
                 {companyVehicles.length === 0 ? (
-                  <Text style={s.infoText}>Aktif araç bulunmuyor.</Text>
+                  <Text style={s.infoText}>{t.noActiveVehiclesInfo}</Text>
                 ) : companyVehicles.map(vehicle => (
                   <Pressable
                     key={vehicle.id}
@@ -1180,7 +1184,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                     <ActivityIndicator color="#FFFFFF" />
                   ) : (
                     <Text style={{ color: '#111827', fontWeight: '800' }}>
-                      SÜRÜCÜ VE ARACI BU YÜKE ATA
+                      {t.assignDriverVehicleUpper}
                     </Text>
                   )}
                 </Pressable>
@@ -1192,18 +1196,18 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         ) : (
           <View>
             <View style={s.sectionHeader}>
-              <Text style={s.sectionTitle}>TAMAMLANAN YÜK GEÇMİŞİ</Text>
+              <Text style={s.sectionTitle}>{t.completedHistory}</Text>
               <Pressable onPress={() => void loadOffers()}>
-                <Text style={s.refreshText}>Yenile</Text>
+                <Text style={s.refreshText}>{t.refresh}</Text>
               </Pressable>
             </View>
             {loading && completedLoads.length === 0 ? (
               <ActivityIndicator size="large" color="#D9A441" />
             ) : completedLoads.length === 0 ? (
               <View style={s.emptyCard}>
-                <Text style={s.emptyTitle}>Henüz teslim edilmiş yük yok</Text>
+                <Text style={s.emptyTitle}>{t.noDeliveredLoads}</Text>
                 <Text style={s.emptyText}>
-                  Teslim edilen ve tamamlanan yükler burada listelenecek.
+                  {t.completedHistoryInfo}
                 </Text>
               </View>
             ) : (
@@ -1216,16 +1220,16 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                   <View style={s.historyRowTop}>
                     <Text style={s.historyNumber}>{load.load_number}</Text>
                     <Text style={s.historyStatus}>
-                      {load.status === 'completed' ? 'TAMAMLANDI' : 'TESLİM EDİLDİ'}
+                      {load.status === 'completed' ? t.completedUpper : t.deliveredUpper}
                     </Text>
                   </View>
                   <Text style={s.historyRoute} numberOfLines={1}>
-                    {load.pickup_address || 'Alış adresi yok'} → {load.delivery_address || 'Teslimat adresi yok'}
+                    {load.pickup_address || t.noPickupAddress} → {load.delivery_address || t.noDeliveryAddress}
                   </Text>
                   <Text style={s.historyMeta}>
                     {load.delivery_at
                       ? new Date(load.delivery_at).toLocaleDateString('tr-TR')
-                      : 'Teslimat tarihi belirtilmemiş'}
+                      : t.noDeliveryDate}
                     {' · '}
                     {Number(load.agreed_price).toLocaleString('tr-TR')} {load.currency}
                   </Text>
@@ -1245,55 +1249,55 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         <View style={s.modalBackdrop}>
           <View style={s.historyModalCard}>
             <ScrollView>
-              <Text style={s.modalTitle}>Yük Detayları</Text>
+              <Text style={s.modalTitle}>{t.loadDetails}</Text>
               {!!selectedHistoryLoad && (
                 <>
                   <Text style={s.historyNumber}>{selectedHistoryLoad.load_number}</Text>
                   <Text style={s.historyStatus}>
-                    {selectedHistoryLoad.status === 'completed' ? 'TAMAMLANDI' : 'TESLİM EDİLDİ'}
+                    {selectedHistoryLoad.status === 'completed' ? t.completedUpper : t.deliveredUpper}
                   </Text>
 
-                  <Text style={s.detailLabel}>ALIŞ ADRESİ</Text>
-                  <Text style={s.detail}>{selectedHistoryLoad.pickup_address || 'Belirtilmemiş'}</Text>
+                  <Text style={s.detailLabel}>{t.pickupAddressTitle}</Text>
+                  <Text style={s.detail}>{selectedHistoryLoad.pickup_address || t.unspecified}</Text>
 
-                  <Text style={s.detailLabel}>TESLİMAT ADRESİ</Text>
-                  <Text style={s.detail}>{selectedHistoryLoad.delivery_address || 'Belirtilmemiş'}</Text>
+                  <Text style={s.detailLabel}>{t.deliveryAddressTitle}</Text>
+                  <Text style={s.detail}>{selectedHistoryLoad.delivery_address || t.unspecified}</Text>
 
                   {!!selectedHistoryLoad.customs_location && <>
-                    <Text style={s.detailLabel}>GÜMRÜK</Text>
+                    <Text style={s.detailLabel}>{t.customs}</Text>
                     <Text style={s.detail}>{selectedHistoryLoad.customs_location}</Text>
                   </>}
 
                   {!!selectedHistoryLoad.cargo_type && <>
-                    <Text style={s.detailLabel}>YÜK TÜRÜ</Text>
+                    <Text style={s.detailLabel}>{t.cargoTypeTitle}</Text>
                     <Text style={s.detail}>{selectedHistoryLoad.cargo_type}</Text>
                   </>}
 
                   {!!selectedHistoryLoad.cargo_description && <>
-                    <Text style={s.detailLabel}>YÜK AÇIKLAMASI</Text>
+                    <Text style={s.detailLabel}>{t.cargoDescriptionTitle}</Text>
                     <Text style={s.detail}>{selectedHistoryLoad.cargo_description}</Text>
                   </>}
 
                   {selectedHistoryLoad.tonnage !== null && <>
-                    <Text style={s.detailLabel}>TONAJ</Text>
+                    <Text style={s.detailLabel}>{t.tonnageTitle}</Text>
                     <Text style={s.detail}>{selectedHistoryLoad.tonnage} ton</Text>
                   </>}
 
-                  <Text style={s.detailLabel}>YÜKLEME TARİHİ</Text>
+                  <Text style={s.detailLabel}>{t.loadingDateTitle}</Text>
                   <Text style={s.detail}>
                     {selectedHistoryLoad.pickup_at
                       ? new Date(selectedHistoryLoad.pickup_at).toLocaleString('tr-TR')
-                      : 'Belirtilmemiş'}
+                      : t.unspecified}
                   </Text>
 
-                  <Text style={s.detailLabel}>TESLİMAT TARİHİ</Text>
+                  <Text style={s.detailLabel}>{t.deliveryDateTitle}</Text>
                   <Text style={s.detail}>
                     {selectedHistoryLoad.delivery_at
                       ? new Date(selectedHistoryLoad.delivery_at).toLocaleString('tr-TR')
-                      : 'Belirtilmemiş'}
+                      : t.unspecified}
                   </Text>
 
-                  <Text style={s.detailLabel}>ANLAŞILAN NAVLUN</Text>
+                  <Text style={s.detailLabel}>{t.agreedFreight}</Text>
                   <Text style={s.historyPrice}>
                     {Number(selectedHistoryLoad.agreed_price).toLocaleString('tr-TR')} {selectedHistoryLoad.currency}
                   </Text>
@@ -1304,7 +1308,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
               style={s.historyCloseButton}
               onPress={() => setSelectedHistoryLoad(null)}
             >
-              <Text style={s.buttonText}>KAPAT</Text>
+              <Text style={s.buttonText}>{t.close}</Text>
             </Pressable>
           </View>
         </View>
@@ -1318,15 +1322,15 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       >
         <View style={s.modalBackdrop}>
           <View style={s.modalCard}>
-            <Text style={s.modalTitle}>Teklifi reddet</Text>
+            <Text style={s.modalTitle}>{t.rejectOfferTitle}</Text>
             <Text style={s.modalDescription}>
-              {rejectingOffer?.load_number} numaralı yük için ret nedenini yazın.
+              {rejectingOffer?.load_number} {t.rejectReasonForLoad}
             </Text>
 
             <TextInput
               value={rejectionReason}
               onChangeText={setRejectionReason}
-              placeholder="Ret nedeniniz..."
+              placeholder={t.rejectReasonPlaceholder}
               placeholderTextColor="#8994A3"
               multiline
               style={s.reasonInput}
@@ -1338,7 +1342,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                 style={s.cancelButton}
                 onPress={() => setRejectingOffer(null)}
               >
-                <Text style={s.cancelText}>VAZGEÇ</Text>
+                <Text style={s.cancelText}>{t.cancelUpper}</Text>
               </Pressable>
 
               <Pressable
@@ -1346,7 +1350,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
                 disabled={!!submittingId}
                 onPress={submitRejection}
               >
-                <Text style={s.buttonText}>GÖNDER</Text>
+                <Text style={s.buttonText}>{t.send}</Text>
               </Pressable>
             </View>
           </View>

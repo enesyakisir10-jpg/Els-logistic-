@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ActivityIndicator, Modal,
-  ScrollView, Pressable, RefreshControl, TextInput, Alert
-} from 'react-native';
+import {View, Text, StyleSheet, ActivityIndicator, Modal,
+  ScrollView, Pressable, RefreshControl, TextInput, Alert} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+import { useTranslations } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import LanguageSelector from '../../components/LanguageSelector';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -61,46 +62,52 @@ type DriverLoad = {
   status: string;
 };
 
-const statusNames: Record<string, string> = {
-  assigned: 'Şoför ataması yapıldı',
-  accepted: 'Yük kabul edildi',
-  loading: 'Yükleme aşamasında',
-  in_transit: 'Yolda',
-  delivered: 'Teslim edildi',
-  completed: 'Tamamlandı',
-};
+function getStatusNames(t: ReturnType<typeof useTranslations>): Record<string, string> {
+  return {
+    assigned: t.assigned,
+    accepted: t.accepted,
+    loading: t.loading,
+    in_transit: t.inTransit,
+    delivered: t.delivered,
+    completed: t.completed,
+  };
+}
 
-function formatTurkishDateTime(value: string | null): string {
-  if (!value) return 'Belirtilmedi';
+function formatDateTime(value: string | null, language: string): string {
+  if (!value) return language === 'tr' ? 'Belirtilmedi' :
+    language === 'ro' ? 'Nespecificat' :
+    language === 'bg' ? 'Не е посочено' :
+    language === 'pl' ? 'Nie określono' : 'Not specified';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-
-  return new Intl.DateTimeFormat('tr-TR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
+  const locales: Record<string, string> = {
+    tr: 'tr-TR', en: 'en-GB', ro: 'ro-RO', bg: 'bg-BG', pl: 'pl-PL'
+  };
+  return new Intl.DateTimeFormat(locales[language] || 'en-GB', {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     timeZone: 'Europe/Istanbul',
   }).format(date);
 }
 
-async function copyAddress(label: string, address: string | null) {
+async function copyAddress(label: string, address: string | null, t: ReturnType<typeof useTranslations>) {
   if (!address) {
-    Alert.alert('Adres bulunamadı', 'Kopyalanacak adres bilgisi yok.');
+    Alert.alert(t.addressMissingTitle, t.addressMissing);
     return;
   }
 
   try {
     await Clipboard.setStringAsync(address);
-    Alert.alert('Kopyalandı', `${label} panoya kopyalandı.`);
+    Alert.alert(t.copiedTitle, `${label} ${t.copiedMessage}`);
   } catch {
-    Alert.alert('Hata', 'Adres panoya kopyalanamadı.');
+    Alert.alert(t.errorTitle, t.copyFailed);
   }
 }
 
 export default function DriverScreen() {
+  const { language } = useLanguage();
+  const t = useTranslations(language);
+  const statusNames = getStatusNames(t);
   const router = useRouter();
   const [checking, setChecking] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -176,7 +183,7 @@ export default function DriverScreen() {
         setEvidence([]);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Yükler alınamadı.');
+      setError(e instanceof Error ? e.message : t.loadsFailed);
     } finally {
       setChecking(false);
       setRefreshing(false);
@@ -222,19 +229,19 @@ export default function DriverScreen() {
     asset: { uri: string; name: string; mimeType?: string | null; size?: number | null }
   ) => {
     if (!driverDetails?.driver_id) {
-      Alert.alert('Hata', 'Sürücü kimliği bulunamadı.');
+      Alert.alert(t.errorTitle, t.driverIdMissing);
       return;
     }
 
     if (asset.size && asset.size > 20 * 1024 * 1024) {
-      Alert.alert('Dosya çok büyük', 'En fazla 20 MB boyutunda dosya yükleyebilirsiniz.');
+      Alert.alert(t.fileTooLarge, t.fileSizeLimit);
       return;
     }
 
     setUploading(true);
     try {
       const { data: { user }, error: authError } = await supabase.auth.getUser();
-      if (authError || !user) throw new Error('Oturum bilgisi alınamadı.');
+      if (authError || !user) throw new Error(t.sessionMissing);
 
       const file = new File(asset.uri);
       const buffer = await file.arrayBuffer();
@@ -272,7 +279,7 @@ export default function DriverScreen() {
         throw insertError;
       }
 
-      Alert.alert('Başarılı', 'Belgeniz yönetici onayına gönderildi.');
+      Alert.alert(t.successTitle, t.documentSubmitted);
       await fetchLoads();
     } catch (e) {
       const detail = e instanceof Error
@@ -280,7 +287,7 @@ export default function DriverScreen() {
         : typeof e === 'object' && e !== null
           ? JSON.stringify(e)
           : String(e);
-      Alert.alert('Yükleme hatası', detail || 'Bilinmeyen yükleme hatası');
+      Alert.alert(t.uploadError, detail || t.unknownUploadError);
     } finally {
       setUploading(false);
     }
@@ -293,7 +300,7 @@ export default function DriverScreen() {
   ) => {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Kamera izni', 'Belge fotoğrafı çekmek için kamera izni vermelisiniz.');
+      Alert.alert(t.cameraPermission, t.cameraPermissionInfo);
       return;
     }
 
@@ -349,8 +356,8 @@ export default function DriverScreen() {
       .then(() => {
         setTracking(false);
         Alert.alert(
-          'Sefer takibi sona erdi',
-          'Aktif sefer kalmadığı için GPS konum gönderimi durduruldu.'
+          t.tripEnded,
+          t.noActiveTripGps
         );
       })
       .catch(error => {
@@ -366,12 +373,12 @@ export default function DriverScreen() {
       if (tracking) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
         setTracking(false);
-        Alert.alert('GPS takibi durduruldu', 'Konum gönderimi durduruldu.');
+        Alert.alert(t.gpsStopped, t.locationStopped);
         return;
       }
 
       if (!activeLoad) {
-        Alert.alert('Aktif sefer yok', 'GPS takibi yalnızca atanmış aktif taşımanız varken başlatılabilir.');
+        Alert.alert(t.noActiveTrip, t.gpsRequiresTrip);
         return;
       }
 
@@ -380,8 +387,8 @@ export default function DriverScreen() {
         const requested = await Notifications.requestPermissionsAsync();
         if (!requested.granted) {
           Alert.alert(
-            'Bildirim izni gerekli',
-            'GPS takibi sırasında telefonunuzda takip bildiriminin gösterilebilmesi için bildirim izni vermelisiniz.'
+            t.notificationPermission,
+            t.notificationPermissionInfo
           );
           return;
         }
@@ -389,15 +396,15 @@ export default function DriverScreen() {
 
       const foreground = await Location.requestForegroundPermissionsAsync();
       if (foreground.status !== 'granted') {
-        Alert.alert('Konum izni gerekli', 'Sefer takibi için konum iznine izin vermelisiniz.');
+        Alert.alert(t.locationPermission, t.locationPermissionInfo);
         return;
       }
 
       const background = await Location.requestBackgroundPermissionsAsync();
       if (background.status !== 'granted') {
         Alert.alert(
-          'Arka plan izni gerekli',
-          'Telefon ekranı kapalıyken konum gönderebilmek için uygulama ayarlarından arka plan konum iznini etkinleştirin.'
+          t.backgroundPermission,
+          t.backgroundPermissionInfo
         );
         return;
       }
@@ -407,16 +414,16 @@ export default function DriverScreen() {
         timeInterval: 30000,
         distanceInterval: 100,
         foregroundService: {
-          notificationTitle: 'Lunaris sefer takibi açık',
-          notificationBody: 'Aktif taşımanız sırasında konumunuz gönderiliyor.',
+          notificationTitle: t.gpsNotificationTitle,
+          notificationBody: t.gpsNotificationBody,
           killServiceOnDestroy: false,
         },
       });
 
       setTracking(true);
-      Alert.alert('GPS takibi başladı', 'Aktif seferiniz boyunca konumunuz arka planda da gönderilecektir.');
+      Alert.alert(t.gpsStarted, t.gpsStartedInfo);
     } catch (e) {
-      Alert.alert('GPS hatası', e instanceof Error ? e.message : 'Konum takibi başlatılamadı.');
+      Alert.alert(t.gpsError, e instanceof Error ? e.message : t.gpsStartFailed);
     } finally {
       setTrackingBusy(false);
     }
@@ -430,8 +437,9 @@ export default function DriverScreen() {
     <View style={s.container}>
       <View style={s.header}>
         <Text style={s.brand}>LUNARIS GROUP</Text>
-        <Text style={s.heading}>ŞOFÖR PANELİ</Text>
-        <Text style={s.subheading}>Seferlerin ve taşıma bilgileriniz</Text>
+        <Text style={s.heading}>{t.driverPanel}</Text>
+        <Text style={s.subheading}>{t.driverSubtitle}</Text>
+        <LanguageSelector />
       </View>
 
       <ScrollView
@@ -439,37 +447,37 @@ export default function DriverScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#D9A441" />}
       >
         <View style={s.profileCard}>
-          <Text style={s.profileTitle}>SÜRÜCÜ BİLGİLERİ</Text>
-          <Text style={s.profileName}>{driverDetails?.full_name || 'Sürücü'}</Text>
+          <Text style={s.profileTitle}>{t.driverInfo}</Text>
+          <Text style={s.profileName}>{driverDetails?.full_name || t.driverFallback}</Text>
           <Text style={s.profileCompany}>
-            Firma: {driverDetails?.company_name || 'Firma bilgisi bulunamadı'}
+            {t.driverCompanyLabel}: {driverDetails?.company_name || t.companyNotFound}
           </Text>
           <Text style={s.profileDetail}>
-            Telefon: {driverDetails?.phone || 'Henüz kayıtlı değil'}
+            {t.driverPhoneLabel}: {driverDetails?.phone || t.notRegistered}
           </Text>
           <View style={s.profileDivider} />
-          <Text style={s.profileTitle}>ARAÇ BİLGİLERİ</Text>
+          <Text style={s.profileTitle}>{t.vehicleInfo}</Text>
           <Text style={s.profileDetail}>
-            Plaka: {driverDetails?.plate_number || 'Henüz araç atanmadı'}
+            {t.driverPlateLabel}: {driverDetails?.plate_number || t.noVehicle}
           </Text>
           {driverDetails?.trailer_plate ? (
-            <Text style={s.profileDetail}>Dorse: {driverDetails.trailer_plate}</Text>
+            <Text style={s.profileDetail}>{t.trailer}: {driverDetails.trailer_plate}</Text>
           ) : null}
           <Text style={s.profileDetail}>
-            Araç: {[driverDetails?.brand, driverDetails?.model].filter(Boolean).join(' ') || 'Belirtilmedi'}
+            {t.driverVehicleLabel}: {[driverDetails?.brand, driverDetails?.model].filter(Boolean).join(' ') || 'Belirtilmedi'}
           </Text>
         </View>
 
         <View style={s.loyaltyBox}>
-          <Text style={s.loyaltyTitle}>ARACINIZIN SADAKAT İLERLEMESİ</Text>
+          <Text style={s.loyaltyTitle}>{t.driverLoyaltyTitle}</Text>
           {loyaltyLoading ? (
             <ActivityIndicator color="#D9A441" />
           ) : !vehicleLoyalty ? (
-            <Text style={s.loyaltyInfo}>Henüz size araç atanmamış.</Text>
+            <Text style={s.loyaltyInfo}>{t.loyaltyNoVehicle}</Text>
           ) : (
             <>
               <Text style={s.loyaltyCount}>
-                {vehicleLoyalty.plate_number} · {vehicleLoyalty.completed_load_count} / 20 tamamlanmış yük
+                {vehicleLoyalty.plate_number} · {vehicleLoyalty.completed_load_count} / 20 {t.loyaltyCount}
               </Text>
               <View style={s.loyaltyTrack}>
                 <View
@@ -481,11 +489,11 @@ export default function DriverScreen() {
               </View>
               {vehicleLoyalty.is_eligible ? (
                 <Text style={s.loyaltySuccess}>
-                  Tebrikler, sadakat programına hak kazandınız. Bu sayede sabit hatlarda kontenjan boşluğuna göre isteğiniz doğrultusunda teklif alacaksınız.
+                  {t.loyaltyCongrats}
                 </Text>
               ) : (
                 <Text style={s.loyaltyInfo}>
-                  Hak kazanmak için {20 - vehicleLoyalty.completed_load_count} tamamlanmış yük kaldı.
+                  {t.loyaltyLeft} {20 - vehicleLoyalty.completed_load_count} {t.loyaltyLeftEnd}
                 </Text>
               )}
             </>
@@ -493,9 +501,9 @@ export default function DriverScreen() {
         </View>
 
         <View style={{ backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 16, borderWidth: 1, borderColor: '#E5EAF0' }}>
-          <Text style={{ color: '#172B4D', fontSize: 15, fontWeight: '800', marginBottom: 6 }}>SEFER GPS TAKİBİ</Text>
+          <Text style={{ color: '#172B4D', fontSize: 15, fontWeight: '800', marginBottom: 6 }}>{t.gpsTracking}</Text>
           <Text style={{ color: '#667085', fontSize: 12, lineHeight: 18, marginBottom: 12 }}>
-            Aktif taşımanız sırasında konumunuz Lunaris yönetim paneline gönderilir. Takip açıkken telefonunuzda kalıcı bildirim görünür.
+            {t.gpsDescription}
           </Text>
           <Pressable
             disabled={trackingBusy || (!activeLoad && !tracking)}
@@ -508,11 +516,11 @@ export default function DriverScreen() {
             }}
           >
             <Text style={{ color: tracking ? '#FFFFFF' : '#172B4D', fontWeight: '800' }}>
-              {trackingBusy ? 'İŞLEM YAPILIYOR...' : tracking ? 'GPS TAKİBİNİ DURDUR' : activeLoad ? 'SEFER TAKİBİNİ BAŞLAT' : 'AKTİF SEFER BEKLENİYOR'}
+              {trackingBusy ? t.gpsWorking : tracking ? t.gpsStop : activeLoad ? t.gpsStart : t.gpsWaiting}
             </Text>
           </Pressable>
           <Text style={{ color: tracking ? '#18804A' : '#667085', fontSize: 12, marginTop: 9, textAlign: 'center' }}>
-            {tracking ? 'GPS takibi açık' : 'GPS takibi kapalı'}
+            {tracking ? t.gpsOn : t.gpsOff}
           </Text>
         </View>
 
@@ -522,7 +530,7 @@ export default function DriverScreen() {
             onPress={() => setLoadTab('active')}
           >
             <Text style={[s.loadTabText, loadTab === 'active' && s.loadTabTextActive]}>
-              AKTİF YÜKLER ({activeLoads.length})
+              {t.activeLoadsTitle} ({activeLoads.length})
             </Text>
           </Pressable>
           <Pressable
@@ -530,7 +538,7 @@ export default function DriverScreen() {
             onPress={() => setLoadTab('history')}
           >
             <Text style={[s.loadTabText, loadTab === 'history' && s.loadTabTextActive]}>
-              TESLİM EDİLENLER ({completedLoads.length})
+              {t.completedLoadsTitle} ({completedLoads.length})
             </Text>
           </Pressable>
         </View>
@@ -538,76 +546,76 @@ export default function DriverScreen() {
         {loadTab === 'active' ? (
           <>
         <View style={s.summary}>
-          <Text style={s.summaryLabel}>AKTİF YÜKLER</Text>
+          <Text style={s.summaryLabel}>{t.activeLoads}</Text>
           <Text style={s.summaryNumber}>{activeLoads.length}</Text>
         </View>
 
         {error ? (
           <View style={s.errorBox}>
-            <Text style={s.errorText}>Yükler alınırken hata oluştu: {error}</Text>
+            <Text style={s.errorText}>{t.loadError} {error}</Text>
             <Pressable style={s.retryButton} onPress={onRefresh}>
-              <Text style={s.retryText}>TEKRAR DENE</Text>
+              <Text style={s.retryText}>{t.retry}</Text>
             </Pressable>
           </View>
         ) : activeLoads.length === 0 ? (
           <View style={s.empty}>
-            <Text style={s.emptyTitle}>Henüz atanmış yük yok</Text>
-            <Text style={s.emptyText}>Size bir taşıma görevi atandığında burada görünecek.</Text>
+            <Text style={s.emptyTitle}>{t.emptyLoads}</Text>
+            <Text style={s.emptyText}>{t.emptyLoadsInfo}</Text>
           </View>
         ) : (
           activeLoads.map((load) => (
             <View key={load.id} style={[s.card, highlightedLoadId === load.id && s.highlightedCard]}>
               <View style={s.cardTop}>
-                <Text style={s.loadNumber}>Yük: {load.load_number || 'Numara bekleniyor'}</Text>
+                <Text style={s.loadNumber}>{t.loadNumber}: {load.load_number || t.numberWaiting}</Text>
                 <Text style={s.status}>{statusNames[load.status] || load.status}</Text>
               </View>
 
-              <Text style={s.fieldLabel}>YÜKLEME ADRESİ</Text>
-              <Text style={s.fieldValue}>{load.pickup_address || 'Belirtilmedi'}</Text>
+              <Text style={s.fieldLabel}>{t.pickupAddress}</Text>
+              <Text style={s.fieldValue}>{load.pickup_address || t.notSpecified}</Text>
               <Pressable
                 style={s.addressCopyButton}
-                onPress={() => copyAddress('Yükleme adresi', load.pickup_address)}
+                onPress={() => copyAddress(t.pickupAddress, load.pickup_address, t)}
               >
-                <Text style={s.addressCopyButtonText}>ADRESİ KOPYALA</Text>
+                <Text style={s.addressCopyButtonText}>{t.copyAddress}</Text>
               </Pressable>
 
-              <Text style={s.fieldLabel}>TESLİMAT ADRESİ</Text>
-              <Text style={s.fieldValue}>{load.delivery_address || 'Belirtilmedi'}</Text>
+              <Text style={s.fieldLabel}>{t.deliveryAddress}</Text>
+              <Text style={s.fieldValue}>{load.delivery_address || t.notSpecified}</Text>
               <Pressable
                 style={s.addressCopyButton}
-                onPress={() => copyAddress('Teslimat adresi', load.delivery_address)}
+                onPress={() => copyAddress(t.deliveryAddress, load.delivery_address, t)}
               >
-                <Text style={s.addressCopyButtonText}>ADRESİ KOPYALA</Text>
+                <Text style={s.addressCopyButtonText}>{t.copyAddress}</Text>
               </Pressable>
 
               {(load.pickup_customs_location || load.delivery_customs_location || load.customs_location) ? (
                 <>
                   {!!load.pickup_customs_location && <>
-                    <Text style={s.fieldLabel}>ALIŞ GÜMRÜĞÜ</Text>
+                    <Text style={s.fieldLabel}>{t.pickupCustoms}</Text>
                     <Text style={s.fieldValue}>{load.pickup_customs_location}</Text>
                     <Pressable
                       style={s.addressCopyButton}
-                      onPress={() => copyAddress('Alış gümrüğü adresi', load.pickup_customs_location)}
+                      onPress={() => copyAddress(t.pickupCustoms, load.pickup_customs_location, t)}
                     >
-                      <Text style={s.addressCopyButtonText}>ALIŞ GÜMRÜĞÜNÜ KOPYALA</Text>
+                      <Text style={s.addressCopyButtonText}>{t.copyPickupCustoms}</Text>
                     </Pressable>
                   </>}
                   {!!(load.delivery_customs_location || load.customs_location) && <>
-                    <Text style={s.fieldLabel}>TESLİMAT GÜMRÜĞÜ</Text>
+                    <Text style={s.fieldLabel}>{t.deliveryCustoms}</Text>
                     <Text style={s.fieldValue}>{load.delivery_customs_location || load.customs_location}</Text>
                     <Pressable
                       style={s.addressCopyButton}
-                      onPress={() => copyAddress('Teslimat gümrüğü adresi', load.delivery_customs_location || load.customs_location)}
+                      onPress={() => copyAddress(t.deliveryCustoms, load.delivery_customs_location || load.customs_location, t)}
                     >
-                      <Text style={s.addressCopyButtonText}>TESLİMAT GÜMRÜĞÜNÜ KOPYALA</Text>
+                      <Text style={s.addressCopyButtonText}>{t.copyDeliveryCustoms}</Text>
                     </Pressable>
                   </>}
                 </>
               ) : null}
 
               <View style={s.details}>
-                <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
-                <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
+                <Text style={s.detail}>{t.cargo}: {load.cargo_type || t.notSpecified}</Text>
+                <Text style={s.detail}>{t.tonnage}: {load.tonnage ?? t.notSpecified} ton</Text>
               </View>
 
               {load.cargo_description ? (
@@ -615,35 +623,35 @@ export default function DriverScreen() {
               ) : null}
 
               <Text style={s.date}>
-                Yükleme tarihi: {formatTurkishDateTime(load.pickup_at)}
+                {t.pickupDate}: {formatDateTime(load.pickup_at, language)}
               </Text>
               <Text style={s.date}>
-                Teslimat tarihi: {formatTurkishDateTime(load.delivery_at)}
+                {t.deliveryDate}: {formatDateTime(load.delivery_at, language)}
               </Text>
 
               <View style={s.evidenceSection}>
-                <Text style={s.evidenceTitle}>BELGELER VE ONAY DURUMLARI</Text>
+                <Text style={s.evidenceTitle}>{t.documentsStatus}</Text>
 
                 {['assigned', 'accepted', 'loading'].includes(load.status) ? (
                   <>
-                    <Text style={s.evidenceSubtitle}>YÜKLEME BELGELERİ</Text>
+                    <Text style={s.evidenceSubtitle}>{t.loadingDocs}</Text>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'loading', 'loading_photo')}>
-                      <Text style={s.uploadButtonText}>KAMERA AÇ – ARAÇ VE YÜK FOTOĞRAFI</Text>
+                      <Text style={s.uploadButtonText}>{t.cameraVehicle}</Text>
                     </Pressable>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'loading', 'delivery_note')}>
-                      <Text style={s.uploadButtonText}>İRSALİYE YÜKLE</Text>
+                      <Text style={s.uploadButtonText}>{t.uploadWaybill}</Text>
                     </Pressable>
                   </>
                 ) : null}
 
                 {load.status === 'in_transit' ? (
                   <>
-                    <Text style={s.evidenceSubtitle}>GÜMRÜK EVRAKLARI</Text>
+                    <Text style={s.evidenceSubtitle}>{t.customsDocs}</Text>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'customs', 'packing_list')}>
-                      <Text style={s.uploadButtonText}>ÇEKİ LİSTESİ YÜKLE</Text>
+                      <Text style={s.uploadButtonText}>{t.uploadPacking}</Text>
                     </Pressable>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'customs', 'customs_document')}>
-                      <Text style={s.uploadButtonText}>GÜMRÜK EVRAKLARINI YÜKLE (ÇOKLU)</Text>
+                      <Text style={s.uploadButtonText}>{t.uploadCustomsMultiple}</Text>
                     </Pressable>
                   </>
                 ) : null}
@@ -653,25 +661,25 @@ export default function DriverScreen() {
                   evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.evidence_type === 'customs_document' && item.review_status === 'approved') &&
                   !evidence.some(item => item.load_id === load.id && item.stage === 'customs' && item.review_status === 'pending') ? (
                   <>
-                    <Text style={s.evidenceSubtitle}>TESLİMAT BELGELERİ</Text>
+                    <Text style={s.evidenceSubtitle}>{t.deliveryDocs}</Text>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'unloading_photo')}>
-                      <Text style={s.uploadButtonText}>KAMERA AÇ – BOŞALTMA FOTOĞRAFI</Text>
+                      <Text style={s.uploadButtonText}>{t.cameraUnload}</Text>
                     </Pressable>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'signed_cmr')}>
-                      <Text style={s.uploadButtonText}>İMZALI CMR YÜKLE</Text>
+                      <Text style={s.uploadButtonText}>{t.uploadCmr}</Text>
                     </Pressable>
                     <Pressable disabled={uploading} style={s.uploadButton} onPress={() => takeEvidencePhoto(load, 'delivery', 'carrier_invoice')}>
-                      <Text style={s.uploadButtonText}>KAMERA AÇ – TAŞIYICI FATURASI ÇEK</Text>
+                      <Text style={s.uploadButtonText}>{t.cameraInvoice}</Text>
                     </Pressable>
                   </>
                 ) : null}
 
                 {evidence.filter(item => item.load_id === load.id).map(item => (
                   <Text key={item.id} style={s.evidenceStatus}>
-                    {item.evidence_type}: {item.review_status === 'approved' ? 'Onaylandı' : item.review_status === 'rejected' ? `Reddedildi – ${item.rejection_reason || 'Yeniden yükleyin'}` : 'Yönetici onayı bekleniyor'}
+                    {item.evidence_type}: {item.review_status === 'approved' ? t.approved : item.review_status === 'rejected' ? `${t.rejected} – ${item.rejection_reason || t.reupload}` : t.awaitingApproval}
                   </Text>
                 ))}
-                {uploading ? <Text style={s.uploadingText}>Belge yükleniyor...</Text> : null}
+                {uploading ? <Text style={s.uploadingText}>{t.uploading}</Text> : null}
               </View>
             </View>
           ))
@@ -682,15 +690,15 @@ export default function DriverScreen() {
         ) : (
           <>
             <View style={s.summary}>
-              <Text style={s.summaryLabel}>TAMAMLANAN YÜKLER</Text>
+              <Text style={s.summaryLabel}>{t.completedLoads}</Text>
               <Text style={s.summaryNumber}>{completedLoads.length}</Text>
             </View>
 
             {completedLoads.length === 0 ? (
               <View style={s.empty}>
-                <Text style={s.emptyTitle}>Henüz teslim edilmiş yük yok</Text>
+                <Text style={s.emptyTitle}>{t.emptyCompleted}</Text>
                 <Text style={s.emptyText}>
-                  Teslim edilen seferleriniz burada görünecek.
+                  {t.completedInfo}
                 </Text>
               </View>
             ) : completedLoads.map(load => (
@@ -701,19 +709,19 @@ export default function DriverScreen() {
               >
                 <View style={s.historyRowTop}>
                   <Text style={s.historyNumber}>
-                    {load.load_number || 'Yük numarası bekleniyor'}
+                    {load.load_number || t.loadNumberWaiting}
                   </Text>
                   <Text style={s.historyStatus}>
                     {statusNames[load.status] || load.status}
                   </Text>
                 </View>
                 <Text style={s.historyRoute} numberOfLines={2}>
-                  {load.pickup_address || 'Belirtilmedi'} → {load.delivery_address || 'Belirtilmedi'}
+                  {load.pickup_address || t.notSpecified} → {load.delivery_address || t.notSpecified}
                 </Text>
                 <Text style={s.historyMeta}>
-                  Teslimat: {formatTurkishDateTime(load.delivery_at)}
+                  {t.deliveryLabel}: {formatDateTime(load.delivery_at, language)}
                 </Text>
-                <Text style={s.historyMeta}>Detayları görmek için dokunun</Text>
+                <Text style={s.historyMeta}>{t.tapDetails}</Text>
               </Pressable>
             ))}
 
@@ -726,55 +734,55 @@ export default function DriverScreen() {
               <View style={s.historyModalBackdrop}>
                 <View style={s.historyModalCard}>
                   <ScrollView>
-                    <Text style={s.historyModalTitle}>TAMAMLANAN YÜK DETAYI</Text>
+                    <Text style={s.historyModalTitle}>{t.completedDetail}</Text>
                     <Text style={s.historyNumber}>
-                      {selectedHistoryLoad?.load_number || 'Yük'}
+                      {selectedHistoryLoad?.load_number || t.loadNumber}
                     </Text>
                     <Text style={s.historyStatus}>
                       {selectedHistoryLoad ? statusNames[selectedHistoryLoad.status] || selectedHistoryLoad.status : ''}
                     </Text>
 
-                    <Text style={s.fieldLabel}>YÜKLEME ADRESİ</Text>
+                    <Text style={s.fieldLabel}>{t.pickupAddress}</Text>
                     <Text style={s.fieldValue}>{selectedHistoryLoad?.pickup_address || 'Belirtilmedi'}</Text>
 
-                    <Text style={s.fieldLabel}>TESLİMAT ADRESİ</Text>
+                    <Text style={s.fieldLabel}>{t.deliveryAddress}</Text>
                     <Text style={s.fieldValue}>{selectedHistoryLoad?.delivery_address || 'Belirtilmedi'}</Text>
 
                     {!!selectedHistoryLoad?.pickup_customs_location && <>
-                      <Text style={s.fieldLabel}>ALIŞ GÜMRÜĞÜ</Text>
+                      <Text style={s.fieldLabel}>{t.pickupCustoms}</Text>
                       <Text style={s.fieldValue}>{selectedHistoryLoad.pickup_customs_location}</Text>
                     </>}
                     {!!(selectedHistoryLoad?.delivery_customs_location || selectedHistoryLoad?.customs_location) && <>
-                      <Text style={s.fieldLabel}>TESLİMAT GÜMRÜĞÜ</Text>
+                      <Text style={s.fieldLabel}>{t.deliveryCustoms}</Text>
                       <Text style={s.fieldValue}>{selectedHistoryLoad?.delivery_customs_location || selectedHistoryLoad?.customs_location}</Text>
                     </>}
 
-                    <Text style={s.fieldLabel}>YÜK BİLGİSİ</Text>
+                    <Text style={s.fieldLabel}>{t.loadInfo}</Text>
                     <Text style={s.fieldValue}>{selectedHistoryLoad?.cargo_type || 'Belirtilmedi'}</Text>
                     <Text style={s.fieldValue}>
-                      Tonaj: {selectedHistoryLoad?.tonnage ?? 'Belirtilmedi'} ton
+                      {t.tonnage}: {selectedHistoryLoad?.tonnage ?? t.notSpecified} ton
                     </Text>
                     {selectedHistoryLoad?.cargo_description ? (
                       <Text style={s.fieldValue}>{selectedHistoryLoad.cargo_description}</Text>
                     ) : null}
 
-                    <Text style={s.fieldLabel}>TARİHLER</Text>
+                    <Text style={s.fieldLabel}>{t.dates}</Text>
                     <Text style={s.fieldValue}>
-                      Yükleme: {formatTurkishDateTime(selectedHistoryLoad?.pickup_at ?? null)}
+                      {t.loadingLabel}: {formatDateTime(selectedHistoryLoad?.pickup_at ?? null, language)}
                     </Text>
                     <Text style={s.fieldValue}>
-                      Teslimat: {formatTurkishDateTime(selectedHistoryLoad?.delivery_at ?? null)}
+                      {t.deliveryLabel}: {formatDateTime(selectedHistoryLoad?.delivery_at ?? null, language)}
                     </Text>
 
-                    <Text style={s.fieldLabel}>BELGE VE ONAY DURUMLARI</Text>
+                    <Text style={s.fieldLabel}>{t.documentsStatus}</Text>
                     {selectedHistoryLoad && evidence.filter(item => item.load_id === selectedHistoryLoad.id).length > 0 ? (
                       evidence.filter(item => item.load_id === selectedHistoryLoad.id).map(item => (
                         <Text key={item.id} style={s.evidenceStatus}>
-                          {item.evidence_type}: {item.review_status === 'approved' ? 'Onaylandı' : item.review_status === 'rejected' ? `Reddedildi – ${item.rejection_reason || 'Yeniden yükleyin'}` : 'Yönetici onayı bekleniyor'}
+                          {item.evidence_type}: {item.review_status === 'approved' ? t.approved : item.review_status === 'rejected' ? `${t.rejected} – ${item.rejection_reason || t.reupload}` : t.awaitingApproval}
                         </Text>
                       ))
                     ) : (
-                      <Text style={s.historyMeta}>Kayıtlı belge bulunmuyor.</Text>
+                      <Text style={s.historyMeta}>{t.registeredDocsEmpty}</Text>
                     )}
                   </ScrollView>
 
@@ -782,7 +790,7 @@ export default function DriverScreen() {
                     style={s.historyCloseButton}
                     onPress={() => setSelectedHistoryLoad(null)}
                   >
-                    <Text style={s.uploadButtonText}>KAPAT</Text>
+                    <Text style={s.uploadButtonText}>{t.close}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -791,7 +799,7 @@ export default function DriverScreen() {
         )}
 
         <Pressable style={s.refreshButton} onPress={onRefresh}>
-          <Text style={s.refreshText}>YÜKLERİ YENİLE</Text>
+          <Text style={s.refreshText}>{t.refreshLoads}</Text>
         </Pressable>
       </ScrollView>
     </View>

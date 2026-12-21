@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
-import {
-  View, Text, StyleSheet, ActivityIndicator, ScrollView,
-  Pressable, Alert, RefreshControl, TextInput, Linking
-} from 'react-native';
+import {View, Text, StyleSheet, ActivityIndicator, ScrollView,
+  Pressable, Alert, RefreshControl, TextInput, Linking} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
@@ -35,6 +33,7 @@ type AdminVehicle = {
   assigned_driver_id: string | null;
   company_name: string;
   assigned_driver: string;
+  has_active_load: boolean;
 };
 
 type AdminCompany = {
@@ -75,6 +74,7 @@ type AdminLoad = {
   customs_location: string | null;
   pickup_customs_location: string | null;
   delivery_customs_location: string | null;
+  driver_addresses_released: boolean;
   driver_id: string | null;
   vehicle_id: string | null;
   cargo_type: string | null;
@@ -181,6 +181,7 @@ export default function AdminScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedOverviewSection, setSelectedOverviewSection] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -231,7 +232,7 @@ export default function AdminScreen() {
 
     const { data, error: fetchError } = await supabase
       .from('loads')
-      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, pickup_customs_location, delivery_customs_location, driver_id, vehicle_id, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
+      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, pickup_customs_location, delivery_customs_location, driver_addresses_released, driver_id, vehicle_id, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
       .order('created_at', { ascending: false });
 
     if (fetchError) {
@@ -526,6 +527,22 @@ export default function AdminScreen() {
     await loadLoads();
   }
 
+  async function releaseDriverAddresses(loadId: string) {
+    setLoading(true);
+    const { error: releaseError } = await supabase.rpc('release_load_addresses_to_driver', {
+      p_load_id: loadId,
+    });
+    setLoading(false);
+
+    if (releaseError) {
+      Alert.alert('Adresler açılamadı', releaseError.message);
+      return;
+    }
+
+    Alert.alert('Başarılı', 'Tam alış, teslimat ve gümrük adresleri sürücüye açıldı.');
+    await loadLoads();
+  }
+
   async function createLoad() {
     if (!selectedCompanyId) {
       Alert.alert('Firma seçilmedi', 'Teklif gönderilecek onaylı firmayı seçin.');
@@ -628,18 +645,20 @@ export default function AdminScreen() {
     setLoading(true);
     setError('');
 
-    const [vehicleResult, companyResult, profileResult] = await Promise.all([
+    const [vehicleResult, companyResult, profileResult, loadResult] = await Promise.all([
       supabase.from('vehicles').select(
         'id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, active, company_id, assigned_driver_id'
       ).order('created_at', { ascending: false }),
       supabase.from('carrier_companies').select('id, company_name'),
       supabase.from('profiles').select('id, full_name'),
+      supabase.from('loads').select('vehicle_id, status').not('vehicle_id', 'is', null)
+        .in('status', ['assigned', 'accepted', 'loading', 'in_transit']),
     ]);
 
-    if (vehicleResult.error || companyResult.error || profileResult.error) {
+    if (vehicleResult.error || companyResult.error || profileResult.error || loadResult.error) {
       setError(
         'Araçlar yüklenemedi: ' +
-        (vehicleResult.error?.message || companyResult.error?.message || profileResult.error?.message)
+        (vehicleResult.error?.message || companyResult.error?.message || profileResult.error?.message || loadResult.error?.message)
       );
       setLoading(false);
       return;
@@ -651,6 +670,9 @@ export default function AdminScreen() {
     const profiles = new Map(
       (profileResult.data || []).map(item => [item.id, item.full_name])
     );
+    const vehiclesWithActiveLoads = new Set(
+      (loadResult.data || []).map(load => load.vehicle_id)
+    );
 
     setVehicles((vehicleResult.data || []).map(item => ({
       ...item,
@@ -658,6 +680,7 @@ export default function AdminScreen() {
       assigned_driver: item.assigned_driver_id
         ? profiles.get(item.assigned_driver_id) || 'Sürücü bulunamadı'
         : 'Atanmamış',
+      has_active_load: vehiclesWithActiveLoads.has(item.id),
     })));
 
     setLoading(false);
@@ -750,7 +773,11 @@ export default function AdminScreen() {
   }
 
   useEffect(() => {
-    if (activePage === 'Taşımalar') {
+    if (activePage === 'Genel Bakış') {
+      loadLoads();
+      loadVehicles();
+      loadDrivers();
+    } else if (activePage === 'Taşımalar') {
       loadLoads();
       loadCompanies();
       loadVehicles();
@@ -911,7 +938,11 @@ export default function AdminScreen() {
           <RefreshControl
             refreshing={loading}
             onRefresh={() => {
-              if (activePage === 'Taşımalar') loadLoads();
+              if (activePage === 'Genel Bakış') {
+                loadLoads();
+                loadVehicles();
+                loadDrivers();
+              } else if (activePage === 'Taşımalar') loadLoads();
               else if (activePage === 'Taşıyıcı Başvuruları') loadApplications();
               else if (activePage === 'Araçlar') loadVehicles();
               else if (activePage === 'Sürücüler') loadDrivers();
@@ -927,19 +958,118 @@ export default function AdminScreen() {
         <Text style={s.pageTitle}>{activePage}</Text>
 
         {activePage === 'Genel Bakış' && (
-          <View style={s.card}>
-            <Text style={s.cardTitle}>Hoş geldiniz</Text>
-            <Text style={s.description}>
-              Lunaris Group yönetim sistemine giriş yaptınız.
-              Operasyonları yukarıdaki menüden yönetebilirsiniz.
-            </Text>
-            <Pressable
-              style={s.primaryButton}
-              onPress={() => setActivePage('Taşıyıcı Başvuruları')}
-            >
-              <Text style={s.buttonText}>Taşıyıcı başvurularını görüntüle</Text>
-            </Pressable>
-          </View>
+          <>
+            {!!error && <Text style={s.error}>{error}</Text>}
+
+            <View style={s.overviewStatsRow}>
+              <Pressable style={s.overviewStatCard}
+                onPress={() => setSelectedOverviewSection(v => v === 'assigned' ? '' : 'assigned')}>
+                <Text style={s.overviewStatNumber}>
+                  {vehicles.filter(v => v.active && v.has_active_load).length}
+                </Text>
+                <Text style={s.overviewStatLabel}>Yük atanmış araç</Text>
+                <Text style={s.overviewStatHint}>Detayları görüntüle</Text>
+              </Pressable>
+
+              <Pressable style={s.overviewStatCard}
+                onPress={() => setSelectedOverviewSection(v => v === 'available' ? '' : 'available')}>
+                <Text style={s.overviewStatNumber}>
+                  {vehicles.filter(v => v.active && !v.has_active_load).length}
+                </Text>
+                <Text style={s.overviewStatLabel}>Müsait araç</Text>
+                <Text style={s.overviewStatHint}>Detayları görüntüle</Text>
+              </Pressable>
+
+              <Pressable style={s.overviewStatCard}
+                onPress={() => setSelectedOverviewSection(v => v === 'transit' ? '' : 'transit')}>
+                <Text style={s.overviewStatNumber}>
+                  {loads.filter(l => l.status === 'in_transit').length}
+                </Text>
+                <Text style={s.overviewStatLabel}>Taşınmakta olan yük</Text>
+                <Text style={s.overviewStatHint}>Yükleri görüntüle</Text>
+              </Pressable>
+            </View>
+
+            {loading && vehicles.length === 0 && loads.length === 0 &&
+              <ActivityIndicator size="large" color="#D9A441" />}
+
+            {selectedOverviewSection === 'assigned' && (
+              <View style={s.card}>
+                <Text style={s.cardTitle}>Yük atanmış araçlar</Text>
+                {vehicles.filter(v => v.active && v.has_active_load).length === 0
+                  ? <Text style={s.description}>Üzerinde aktif yük bulunan araç yok.</Text>
+                  : vehicles.filter(v => v.active && v.has_active_load).map(vehicle => (
+                    <View key={vehicle.id} style={s.overviewDetailItem}>
+                      <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
+                      <Text style={s.detail}>Firma: {vehicle.company_name}</Text>
+                      <Text style={s.detail}>Dorse: {vehicle.trailer_plate || 'Yok'}</Text>
+                      <Text style={s.detail}>Araç: {[vehicle.brand, vehicle.model].filter(Boolean).join(' ') || 'Belirtilmemiş'}</Text>
+                      <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? 'Belirtilmemiş'} ton</Text>
+                      <Text style={s.detail}>Sürücü: {vehicle.assigned_driver}</Text>
+
+                      {loads.filter(l => l.vehicle_id === vehicle.id &&
+                        ['assigned', 'accepted', 'loading', 'in_transit'].includes(l.status)).map(load => (
+                        <View key={load.id} style={s.overviewLoadItem}>
+                          <Text style={s.detail}>Yük: {load.load_number}</Text>
+                          <Text style={s.detail}>
+                            Güzergâh: {load.pickup_city || load.pickup_address} → {load.delivery_city || load.delivery_address}
+                          </Text>
+                          <Text style={s.detail}>Yük türü: {load.cargo_type || 'Belirtilmedi'}</Text>
+                          <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
+                          <Text style={s.status}>
+                            Durum: {{assigned:'Atandı', accepted:'Kabul Edildi', loading:'Yükleniyor', in_transit:'Yolda'}[load.status] || load.status}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ))}
+              </View>
+            )}
+
+            {selectedOverviewSection === 'available' && (
+              <View style={s.card}>
+                <Text style={s.cardTitle}>Müsait araçlar</Text>
+                {vehicles.filter(v => v.active && !v.has_active_load).length === 0
+                  ? <Text style={s.description}>Müsait araç bulunmuyor.</Text>
+                  : vehicles.filter(v => v.active && !v.has_active_load).map(vehicle => (
+                    <View key={vehicle.id} style={s.overviewDetailItem}>
+                      <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
+                      <Text style={s.detail}>Firma: {vehicle.company_name}</Text>
+                      <Text style={s.detail}>Dorse: {vehicle.trailer_plate || 'Yok'}</Text>
+                      <Text style={s.detail}>Marka / Model: {[vehicle.brand, vehicle.model].filter(Boolean).join(' ') || 'Belirtilmemiş'}</Text>
+                      <Text style={s.detail}>Üretim yılı: {vehicle.manufacture_year || 'Belirtilmemiş'}</Text>
+                      <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? 'Belirtilmemiş'} ton</Text>
+                      <Text style={s.detail}>Sürücü: {vehicle.assigned_driver}</Text>
+                      <Text style={s.status}>Durum: Müsait</Text>
+                    </View>
+                  ))}
+              </View>
+            )}
+
+            {selectedOverviewSection === 'transit' && (
+              <View style={s.card}>
+                <Text style={s.cardTitle}>Taşınmakta olan yükler</Text>
+                {loads.filter(l => l.status === 'in_transit').length === 0
+                  ? <Text style={s.description}>Şu anda yolda olan yük bulunmuyor.</Text>
+                  : loads.filter(l => l.status === 'in_transit').map(load => {
+                    const vehicle = vehicles.find(v => v.id === load.vehicle_id);
+                    const driver = drivers.find(d => d.id === load.driver_id);
+                    return (
+                      <View key={load.id} style={s.overviewDetailItem}>
+                        <Text style={s.cardTitle}>{load.load_number}</Text>
+                        <Text style={s.detail}>Firma: {load.carrier_company_name || 'Belirtilmedi'}</Text>
+                        <Text style={s.detail}>Araç plakası: {vehicle?.plate_number || 'Atanmamış'}</Text>
+                        <Text style={s.detail}>Sürücü: {driver?.full_name || 'Atanmamış'}</Text>
+                        <Text style={s.detail}>Alış: {load.pickup_address}</Text>
+                        <Text style={s.detail}>Teslimat: {load.delivery_address}</Text>
+                        <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'} · {load.tonnage ?? 'Belirtilmedi'} ton</Text>
+                        <Text style={s.status}>Durum: Yolda</Text>
+                      </View>
+                    );
+                  })}
+              </View>
+            )}
+          </>
         )}
 
         {activePage === 'Taşıyıcı Başvuruları' && (
@@ -1043,7 +1173,7 @@ export default function AdminScreen() {
                     Sürücü: {vehicle.assigned_driver}
                   </Text>
                   <Text style={s.status}>
-                    Durum: {vehicle.active ? 'Aktif' : 'Pasif'}
+                    Durum: {vehicle.has_active_load ? 'Taşımada' : 'Müsait'}
                   </Text>
                 </View>
               ))
@@ -1169,7 +1299,27 @@ export default function AdminScreen() {
                   <Text style={s.detail}>Açıklama: {load.cargo_description || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
                   <Text style={s.detail}>Navlun: {load.agreed_price} {load.currency}</Text>
-                  <Text style={s.status}>Durum: {load.status} · Teklif: {load.carrier_offer_status}</Text>
+                  <Text style={s.status}>
+                    Durum: {{
+                      created: 'Oluşturuldu',
+                      assigned: 'Atandı',
+                      accepted: 'Kabul Edildi',
+                      rejected: 'Reddedildi',
+                      loading: 'Yükleniyor',
+                      in_transit: 'Yolda',
+                      delivered: 'Teslim Edildi',
+                      completed: 'Tamamlandı',
+                      cancelled: 'İptal Edildi',
+                    }[load.status] || load.status}
+                    {' · Teklif: '}
+                    {{
+                      created: 'Oluşturuldu',
+                      pending: 'Bekliyor',
+                      accepted: 'Kabul Edildi',
+                      rejected: 'Reddedildi',
+                      cancelled: 'İptal Edildi',
+                    }[load.carrier_offer_status] || load.carrier_offer_status}
+                  </Text>
 
                   {load.status === 'in_transit' && (
                     <Pressable
@@ -1193,6 +1343,24 @@ export default function AdminScreen() {
                           <Pressable style={s.primaryButton} onPress={() => saveLoadAddresses(load.id)} disabled={loading}>
                             <Text style={s.buttonText}>ADRESLERİ KAYDET</Text>
                           </Pressable>
+                          {load.driver_id && (
+                            <>
+                              <Text style={s.muted}>
+                                {load.driver_addresses_released
+                                  ? 'Tam adresler sürücüye açıldı.'
+                                  : 'Sürücü şu anda yalnızca şehir bilgilerini görüyor. Tam adresler onayınızı bekliyor.'}
+                              </Text>
+                              <Pressable
+                                style={s.approveButton}
+                                onPress={() => releaseDriverAddresses(load.id)}
+                                disabled={loading || load.driver_addresses_released}
+                              >
+                                <Text style={s.buttonText}>
+                                  {load.driver_addresses_released ? 'TAM ADRESLER SÜRÜCÜYE AÇILDI' : 'TAM ADRESLERİ SÜRÜCÜYE AÇ'}
+                                </Text>
+                              </Pressable>
+                            </>
+                          )}
                         </>
                       )}
                       {!load.driver_id && <Text style={s.muted}>Taşıyıcı firma sürücü ve araç atamasını kendi panelinden yapacak.</Text>}
@@ -1477,6 +1645,13 @@ const s = StyleSheet.create({
   summary: { backgroundColor: '#FFFFFF', padding: 18, borderRadius: 12, marginBottom: 15 },
   summaryNumber: { color: '#10243E', fontSize: 30, fontWeight: '900' },
   summaryLabel: { color: '#68768A', fontSize: 13, marginTop: 3 },
+  overviewStatsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: 14 },
+  overviewStatCard: { flexGrow: 1, flexBasis: '30%', minWidth: 96, backgroundColor: '#10243E', borderRadius: 12, paddingVertical: 16, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', elevation: 3 },
+  overviewStatNumber: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', marginBottom: 7 },
+  overviewStatLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '800', textAlign: 'center', minHeight: 32 },
+  overviewStatHint: { color: '#FFFFFF', opacity: 0.78, fontSize: 10, textAlign: 'center', marginTop: 7 },
+  overviewDetailItem: { borderTopWidth: 1, borderTopColor: '#E4E8EF', paddingTop: 13, marginTop: 10 },
+  overviewLoadItem: { backgroundColor: '#F3F6FA', borderRadius: 8, padding: 10, marginTop: 8 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 12 },
   primaryButton: { backgroundColor: '#10243E', padding: 14, borderRadius: 9, marginTop: 18 },
   approveButton: { flex: 1, backgroundColor: '#18794E', padding: 13, borderRadius: 8, alignItems: 'center' },

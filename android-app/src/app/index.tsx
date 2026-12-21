@@ -1,9 +1,15 @@
 import { useState } from 'react';
+import { LANGUAGES, useLanguage } from '../i18n/LanguageContext';
+import { useTranslations } from '../i18n/translations';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { getUserProfile } from '../auth/getProfile';
 import {
-  Alert,
+  getPendingCarrierApplication,
+  clearPendingCarrierApplication,
+} from '../lib/carrierApplicationDraft';
+import {Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -11,59 +17,117 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
-} from 'react-native';
+  View} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function LoginScreen() {
+  const { language, setLanguage } = useLanguage();
+  const t = useTranslations(language);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
   const router = useRouter();
 
+
   const handleLogin = async () => {
     if (!email.trim() || !password) {
-      Alert.alert('Eksik bilgi', 'E-posta ve şifrenizi girin.');
+      Alert.alert(t.missingInfo, t.enterCredentials);
       return;
     }
+
     setLoading(true);
+
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
+
       if (error) {
-        Alert.alert('Giriş başarısız', 'E-posta veya şifre hatalı. Bilgilerinizi kontrol edin.');
+        Alert.alert(t.loginFailed, t.invalidCredentials);
         return;
       }
-      try {
-  const { data: account, error: accountError } = await supabase
-    .from('profiles')
-    .select('role, active')
-    .eq('id', data.user.id)
-    .maybeSingle();
 
-  if (accountError) throw accountError;
-  if (!account) throw new Error('Kullanıcı profili bulunamadı.');
+      const pendingApplication = await getPendingCarrierApplication();
 
-  if (account.role === 'carrier' && account.active !== true) {
-    router.replace('/carrier-register' as never);
-    return;
-  }
+      if (
+        pendingApplication &&
+        pendingApplication.contactEmail.toLowerCase() === email.trim().toLowerCase()
+      ) {
+        const { error: applicationError } = await supabase.rpc(
+          'submit_carrier_application',
+          {
+            p_company_name: pendingApplication.companyName,
+            p_contact_name: pendingApplication.contactName,
+            p_contact_email: pendingApplication.contactEmail,
+            p_contact_phone: pendingApplication.contactPhone,
+            p_vehicles_data: pendingApplication.vehicles,
+          }
+        );
 
-  const profile = await getUserProfile(data.user.id);
-  router.replace(`/${profile.role}` as never);
-} catch (profileError) {
-  await supabase.auth.signOut();
-  Alert.alert(
-    'Hesap doğrulanamadı',
-    profileError instanceof Error ? profileError.message : 'Profil bilgileri alınamadı.'
-  );
-}
+        if (applicationError) {
+          const { data: existingApplication, error: lookupError } = await supabase
+            .from('carrier_applications')
+            .select('id, application_status')
+            .eq('applicant_profile_id', data.user.id)
+            .in('application_status', ['pending', 'approved'])
+            .maybeSingle();
 
-    } catch {
-      Alert.alert('Bağlantı hatası', 'Giriş sırasında bir sorun oluştu. Tekrar deneyin.');
+          if (lookupError) throw lookupError;
+
+          if (existingApplication) {
+            await clearPendingCarrierApplication();
+            await supabase.auth.signOut();
+            Alert.alert(
+              t.alreadyApplied,
+              existingApplication.application_status === 'approved'
+                ? t.alreadyApproved
+                : t.pendingReview
+            );
+            return;
+          }
+
+          Alert.alert(
+            t.applicationFailed,
+            t.applicationFailed
+          );
+          return;
+        }
+
+        await clearPendingCarrierApplication();
+        await supabase.auth.signOut();
+
+        Alert.alert(
+          t.applicationReceived,
+          t.applicationSuccess
+        );
+        return;
+      }
+
+      const { data: account, error: accountError } = await supabase
+        .from('profiles')
+        .select('role, active')
+        .eq('id', data.user.id)
+        .maybeSingle();
+
+      if (accountError) throw accountError;
+      if (!account) throw new Error(t.profileMissing);
+
+      if (account.role === 'carrier' && account.active !== true) {
+        router.replace('/carrier-register' as never);
+        return;
+      }
+
+      const profile = await getUserProfile(data.user.id);
+      router.replace(`/${profile.role}` as never);
+
+    } catch (error) {
+      await supabase.auth.signOut();
+      Alert.alert(
+        t.loginProcessFailed,
+        t.tryAgain
+      );
     } finally {
       setLoading(false);
     }
@@ -76,21 +140,45 @@ export default function LoginScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.container}>
+          <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 22 }}>
+            {LANGUAGES.map(item => (
+              <TouchableOpacity
+                key={item.code}
+                onPress={() => setLanguage(item.code)}
+                style={{
+                  paddingHorizontal: 11,
+                  paddingVertical: 9,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: language === item.code ? '#C18B2C' : '#DCE3EC',
+                  backgroundColor: language === item.code ? '#FFF7E8' : '#FFFFFF',
+                }}
+              >
+                <Text style={{ color: '#14263F', fontSize: 12, fontWeight: language === item.code ? '800' : '600' }}>
+                  {item.flag} {item.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
           <View style={styles.logoBox}>
-            <Text style={styles.logo}>LUNARIS GROUP</Text>
-            <Text style={styles.logoSub}>LOGISTICS</Text>
+            <Image
+              source={require('../../assets/images/lunaris-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+              accessibilityLabel="Lunaris Group Logistics"
+            />
           </View>
 
-          <Text style={styles.heading}>Hoş Geldiniz</Text>
+          <Text style={styles.heading}>{t.welcome}</Text>
           <Text style={styles.subtitle}>
-            Lunaris Group Logistics taşıyıcı firma yönetim sistemine giriş yapın.
+            {t.loginDescription}
           </Text>
 
           <View style={styles.card}>
-            <Text style={styles.label}>E-posta adresi</Text>
+            <Text style={styles.label}>{t.email}</Text>
             <TextInput
               style={styles.input}
-              placeholder="ornek@firma.com"
+              placeholder="example@company.com"
               placeholderTextColor="#8A94A6"
               keyboardType="email-address"
               autoCapitalize="none"
@@ -98,10 +186,10 @@ export default function LoginScreen() {
               onChangeText={setEmail}
             />
 
-            <Text style={styles.label}>Şifre</Text>
+            <Text style={styles.label}>{t.password}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Şifrenizi girin"
+              placeholder={t.enterPassword}
               placeholderTextColor="#8A94A6"
               secureTextEntry
               value={password}
@@ -113,46 +201,46 @@ export default function LoginScreen() {
               onPress={handleLogin}
               disabled={loading}
             >
-              <Text style={styles.loginText}>{loading ? 'GİRİŞ YAPILIYOR...' : 'GİRİŞ YAP'}</Text>
+              <Text style={styles.loginText}>{loading ? t.loggingIn : t.login}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.forgotButton}
               onPress={() =>
-                Alert.alert('Şifre yenileme', 'Şifre yenileme özelliği hazırlanacak.')
+                Alert.alert(t.passwordReset, t.passwordResetInfo)
               }
             >
-              <Text style={styles.forgotText}>Şifremi Unuttum</Text>
+              <Text style={styles.forgotText}>{t.forgotPassword}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.registerBox}>
-            <Text style={styles.registerTitle}>Henüz taşıyıcı firmanız yok mu?</Text>
+            <Text style={styles.registerTitle}>{t.noCarrier}</Text>
             <Text style={styles.registerDescription}>
-              Lunaris Group Logistics ağına katılmak için firma başvurusu oluşturun.
+              {t.carrierDescription}
             </Text>
             <TouchableOpacity
               style={styles.registerButton}
               onPress={() => router.push('/carrier-register' as never)}
             >
-              <Text style={styles.registerText}>TAŞIYICI FİRMA BAŞVURUSU</Text>
+              <Text style={styles.registerText}>{t.carrierApplication}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.registerBox}>
-            <Text style={styles.registerTitle}>Bir taşıyıcı firma tarafından davet mi edildiniz?</Text>
+            <Text style={styles.registerTitle}>{t.invited}</Text>
             <Text style={styles.registerDescription}>
-              Davet kodunuzla sürücü hesabınızı oluşturun.
+              {t.driverDescription}
             </Text>
             <TouchableOpacity
               style={styles.registerButton}
               onPress={() => router.push('/driver-register' as never)}
             >
-              <Text style={styles.registerText}>SÜRÜCÜ DAVETİYLE KAYIT OL</Text>
+              <Text style={styles.registerText}>{t.driverRegister}</Text>
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.footer}>LUNARIS GROUP LOGISTICS • GÜVENİLİR TAŞIMACILIK</Text>
+          <Text style={styles.footer}>{t.footer}</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -172,15 +260,15 @@ const styles = StyleSheet.create({
   logoBox: {
     alignSelf: 'center',
     alignItems: 'center',
-    backgroundColor: '#10243E',
-    width: 112,
-    height: 112,
-    borderRadius: 24,
     justifyContent: 'center',
-    marginBottom: 30,
+    width: 210,
+    height: 150,
+    marginBottom: 20,
   },
-  logo: { color: '#FFFFFF', fontSize: 38, fontWeight: '900', letterSpacing: 2 },
-  logoSub: { color: '#D9A441', fontSize: 11, fontWeight: '800', letterSpacing: 3 },
+  logoImage: {
+    width: 190,
+    height: 140,
+  },
   heading: {
     color: '#14263F',
     fontSize: 29,

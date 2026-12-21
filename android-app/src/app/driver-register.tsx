@@ -13,9 +13,13 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { useTranslations } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 
 export default function DriverRegisterScreen() {
   const router = useRouter();
+  const { language } = useLanguage();
+  const t = useTranslations(language);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,7 +30,7 @@ export default function DriverRegisterScreen() {
   async function acceptInvitation() {
     const { data, error } = await supabase.rpc(
       'accept_driver_invitation',
-      { p_token: token.trim() }
+      { p_token: token }
     );
 
     if (error) {
@@ -34,29 +38,36 @@ export default function DriverRegisterScreen() {
     }
 
     if (!data || data.length === 0) {
-      throw new Error('Sürücü daveti kabul edilemedi.');
+      throw new Error(
+        t.invalidInvitation
+      );
     }
 
     Alert.alert(
-      'Kayıt başarılı',
-      'Sürücü hesabınız etkinleştirildi. Şimdi giriş yapabilirsiniz.',
-      [{ text: 'Giriş yap', onPress: () => router.replace('/') }]
+      t.registrationSuccess,
+      t.driverActivated,
+      [{ text: t.loginButton, onPress: () => router.replace('/') }]
     );
   }
 
   async function handleRegistration() {
     if (!email.trim() || !password || !token.trim()) {
-      Alert.alert('Eksik bilgi', 'E-posta, şifre ve davet kodunu girin.');
+      Alert.alert(t.missingInformation, t.enterRegistrationFields);
+      return;
+    }
+
+    if (!/^\d{6}$/.test(token)) {
+      Alert.alert(t.invalidInvitationTitle, t.invitationSixDigits);
       return;
     }
 
     if (!email.includes('@')) {
-      Alert.alert('Hatalı e-posta', 'Geçerli bir e-posta adresi girin.');
+      Alert.alert(t.invalidEmailTitle, t.enterValidEmail);
       return;
     }
 
     if (password.length < 6) {
-      Alert.alert('Şifre çok kısa', 'Şifreniz en az 6 karakter olmalıdır.');
+      Alert.alert(t.shortPasswordTitle, t.passwordMinLength);
       return;
     }
 
@@ -77,8 +88,8 @@ export default function DriverRegisterScreen() {
         if (!data.session) {
           setVerificationPending(true);
           Alert.alert(
-            'E-posta doğrulaması gerekli',
-            'E-postanıza gelen doğrulama bağlantısına tıklayın. Ardından bu ekrana dönüp devam edin.'
+            t.emailVerificationRequired,
+            t.verifyEmailInstructions
           );
           return;
         }
@@ -94,8 +105,8 @@ export default function DriverRegisterScreen() {
       await acceptInvitation();
     } catch (error) {
       Alert.alert(
-        'Kayıt işlemi başarısız',
-        error instanceof Error ? error.message : 'Bir hata oluştu.'
+        t.registrationFailed,
+        error instanceof Error ? error.message : t.genericError
       );
     } finally {
       setLoading(false);
@@ -113,16 +124,16 @@ export default function DriverRegisterScreen() {
           <Text style={styles.logoSub}>GROUP LOGISTICS</Text>
         </View>
 
-        <Text style={styles.title}>SÜRÜCÜ KAYDI</Text>
+        <Text style={styles.title}>{t.driverRegisterTitle}</Text>
         <Text style={styles.description}>
-          Taşıyıcı firmanızın gönderdiği davet koduyla sürücü hesabınızı oluşturun.
+          {t.driverRegisterDescription}
         </Text>
 
         <View style={styles.card}>
-          <Text style={styles.label}>Davet edilen e-posta adresi</Text>
+          <Text style={styles.label}>{t.invitedEmail}</Text>
           <TextInput
             style={styles.input}
-            placeholder="ornek@email.com"
+            placeholder="example@email.com"
             placeholderTextColor="#8994A3"
             value={email}
             onChangeText={setEmail}
@@ -130,24 +141,25 @@ export default function DriverRegisterScreen() {
             autoCapitalize="none"
           />
 
-          <Text style={styles.label}>Şifre</Text>
+          <Text style={styles.label}>{t.passwordLabel}</Text>
           <TextInput
             style={styles.input}
-            placeholder="En az 6 karakter"
+            placeholder={t.passwordPlaceholder}
             placeholderTextColor="#8994A3"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
           />
 
-          <Text style={styles.label}>Davet kodu</Text>
+          <Text style={styles.label}>{t.invitationCode}</Text>
           <TextInput
             style={styles.input}
-            placeholder="Firmanızın gönderdiği kod"
+            placeholder={t.invitationPlaceholder}
             placeholderTextColor="#8994A3"
             value={token}
-            onChangeText={setToken}
-            autoCapitalize="none"
+            onChangeText={(value) => setToken(value.replace(/\D/g, '').slice(0, 6))}
+            keyboardType="number-pad"
+            maxLength={6}
           />
 
           <TouchableOpacity
@@ -160,8 +172,8 @@ export default function DriverRegisterScreen() {
             ) : (
               <Text style={styles.buttonText}>
                 {verificationPending
-                  ? 'DOĞRULADIM, DEVAM ET'
-                  : 'SÜRÜCÜ KAYDINI TAMAMLA'}
+                  ? t.verifyContinue
+                  : t.completeDriverRegistration}
               </Text>
             )}
           </TouchableOpacity>
@@ -170,7 +182,7 @@ export default function DriverRegisterScreen() {
             style={styles.backButton}
             onPress={() => router.replace('/')}
           >
-            <Text style={styles.backText}>GİRİŞ EKRANINA DÖN</Text>
+            <Text style={styles.backText}>{t.backToLogin}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>

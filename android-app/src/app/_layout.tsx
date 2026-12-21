@@ -8,6 +8,7 @@ import {
   unregisterPushNotifications,
 } from '../lib/pushNotifications';
 import '../lib/locationTracking';
+import { LanguageProvider } from '../i18n/LanguageContext';
 
 export default function RootLayout() {
   const router = useRouter();
@@ -71,5 +72,9 @@ export default function RootLayout() {
     );
   }
 
-  return <Stack screenOptions={{ headerShown: false }} />;
+  return (
+    <LanguageProvider>
+      <Stack screenOptions={{ headerShown: false }} />
+    </LanguageProvider>
+  );
 }

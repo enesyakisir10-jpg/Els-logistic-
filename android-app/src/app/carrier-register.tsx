@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useRouter } from 'expo-router';
-import {
-  Alert,
+import {Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -10,9 +9,14 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
-} from 'react-native';
+  View} from 'react-native';
 import { supabase } from '../lib/supabase';
+import { useTranslations } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import {
+  savePendingCarrierApplication,
+  clearPendingCarrierApplication,
+} from '../lib/carrierApplicationDraft';
 
 type Vehicle = {
   plate: string;
@@ -36,6 +40,8 @@ const emptyVehicle = (): Vehicle => ({
 
 export default function CarrierRegisterScreen() {
   const router = useRouter();
+  const { language } = useLanguage();
+  const t = useTranslations(language);
 
   const [companyName, setCompanyName] = useState('');
   const [contactName, setContactName] = useState('');
@@ -65,24 +71,40 @@ export default function CarrierRegisterScreen() {
 
   const handleSubmit = async () => {
     if (!companyName.trim() || !contactName.trim() || !email.trim() || !phone.trim()) {
-      Alert.alert('Eksik bilgi', 'Firma ve iletişim bilgilerini doldurun.');
+      Alert.alert(t.missingInfoTitle, t.companyContactRequired);
       return;
     }
 
     if (vehicles.some(v => !v.plate.trim() || !v.capacity.trim())) {
-      Alert.alert('Eksik araç bilgisi', 'Her araç için plaka ve tonaj girilmelidir.');
+      Alert.alert(t.missingVehicleInfo, t.vehiclePlateCapacityRequired);
       return;
     }
 
     if (vehicles.some(v => !Number.isFinite(Number(v.capacity)) || Number(v.capacity) <= 0)) {
-      Alert.alert('Geçersiz tonaj', 'Araç tonajını geçerli bir sayı olarak girin.');
+      Alert.alert(t.invalidCapacityTitle, t.validCapacityRequired);
       return;
     }
 
     if (vehicles.some(v => Number(v.capacity) > 3.5 && !v.trailerPlate.trim())) {
-      Alert.alert('Dorse plakası gerekli', '3,5 ton üzerindeki araçlar için dorse plakası girilmelidir.');
+      Alert.alert(t.trailerRequiredTitle, t.trailerRequiredMessage);
       return;
     }
+
+    const applicationDraft = {
+      companyName: companyName.trim(),
+      contactName: contactName.trim(),
+      contactEmail: email.trim().toLowerCase(),
+      contactPhone: phone.trim(),
+      vehicles: vehicles.map(v => ({
+        plate: v.plate.trim().toUpperCase(),
+        capacity: Number(v.capacity),
+        trailerPlate: v.trailerPlate.trim().toUpperCase(),
+        registrationSerial: v.registrationSerial.trim(),
+        make: v.make.trim(),
+        model: v.model.trim(),
+        year: v.year.trim() ? Number(v.year) : null,
+      })),
+    };
 
     setLoading(true);
 
@@ -90,17 +112,19 @@ export default function CarrierRegisterScreen() {
       let { data: { user } } = await supabase.auth.getUser();
       if (user && user.email?.toLowerCase() !== email.trim().toLowerCase()) {
   Alert.alert(
-    'E-posta uyuşmazlığı',
-    'Başvuru e-posta adresi, giriş yaptığınız hesabın e-posta adresiyle aynı olmalıdır.'
+    t.emailMismatchTitle,
+    t.emailMismatchMessage
   );
   return;
 }
 
       if (!user) {
         if (password.length < 8) {
-          Alert.alert('Şifre gerekli', 'Yeni hesap için en az 8 karakterli bir şifre belirleyin.');
+          Alert.alert(t.passwordRequiredTitle, t.passwordEightRequired);
           return;
         }
+
+        await savePendingCarrierApplication(applicationDraft);
 
         const { data, error } = await supabase.auth.signUp({
           email: email.trim().toLowerCase(),
@@ -114,14 +138,14 @@ export default function CarrierRegisterScreen() {
         user = data.user;
 
         if (!user) {
-          Alert.alert('Kayıt tamamlanamadı', 'Kullanıcı hesabı oluşturulamadı.');
+          Alert.alert(t.registrationIncomplete, t.userCreationFailed);
           return;
         }
 
         if (!data.session) {
           Alert.alert(
-            'E-posta doğrulaması gerekli',
-            'Hesabınız oluşturuldu. E-postanıza gelen doğrulama bağlantısını açın. Ardından giriş yaparak firma başvurunuzu tamamlayabilirsiniz.'
+            t.emailVerificationRequired,
+            t.carrierEmailVerification
           );
           router.replace('/' as never);
           return;
@@ -129,34 +153,28 @@ export default function CarrierRegisterScreen() {
       }
 
       const { error: applicationError } = await supabase.rpc('submit_carrier_application', {
-        p_company_name: companyName.trim(),
-        p_contact_name: contactName.trim(),
-        p_contact_email: email.trim().toLowerCase(),
-        p_contact_phone: phone.trim(),
-        p_vehicles_data: vehicles.map(v => ({
-          plate: v.plate.trim().toUpperCase(),
-          capacity: Number(v.capacity),
-          trailerPlate: v.trailerPlate.trim().toUpperCase(),
-          registrationSerial: v.registrationSerial.trim(),
-          make: v.make.trim(),
-          model: v.model.trim(),
-          year: v.year.trim() ? Number(v.year) : null,
-        })),
+        p_company_name: applicationDraft.companyName,
+        p_contact_name: applicationDraft.contactName,
+        p_contact_email: applicationDraft.contactEmail,
+        p_contact_phone: applicationDraft.contactPhone,
+        p_vehicles_data: applicationDraft.vehicles,
       });
 
       if (applicationError) throw applicationError;
 
+      await clearPendingCarrierApplication();
+
       await supabase.auth.signOut();
 
       Alert.alert(
-        'Başvuru alındı',
-        'Taşıyıcı firma başvurunuz başarıyla gönderildi. Yönetici incelemesinden sonra bilgilendirileceksiniz.',
-        [{ text: 'Tamam', onPress: () => router.replace('/' as never) }]
+        t.applicationReceived,
+        t.applicationReceivedMessage,
+        [{ text: t.ok, onPress: () => router.replace('/' as never) }]
       );
     } catch (error) {
       Alert.alert(
-        'İşlem başarısız',
-        error instanceof Error ? error.message : 'Beklenmeyen bir hata oluştu.'
+        t.operationFailed,
+        error instanceof Error ? error.message : t.unexpectedError
       );
     } finally {
       setLoading(false);
@@ -192,46 +210,46 @@ export default function CarrierRegisterScreen() {
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <TouchableOpacity onPress={() => router.replace('/' as never)}>
-          <Text style={styles.back}>‹ GİRİŞ EKRANINA DÖN</Text>
+          <Text style={styles.back}>{t.backToLogin}</Text>
         </TouchableOpacity>
 
         <Text style={styles.brand}>LUNARIS GROUP</Text>
-        <Text style={styles.heading}>Taşıyıcı Firma Başvurusu</Text>
-        <Text style={styles.subtitle}>Firma ve araç bilgilerinizi eksiksiz doldurun.</Text>
+        <Text style={styles.heading}>{t.carrierRegisterTitle}</Text>
+        <Text style={styles.subtitle}>{t.carrierRegisterSubtitle}</Text>
 
         <View style={styles.card}>
-          <Text style={styles.section}>FİRMA BİLGİLERİ</Text>
-          {field('Firma unvanı', companyName, setCompanyName, 'Firma adı')}
-          {field('Yetkili kişinin adı soyadı', contactName, setContactName, 'Ad soyad')}
-          {field('E-posta adresi', email, setEmail, 'ornek@firma.com', { keyboardType: 'email-address' })}
-          {field('Telefon numarası', phone, setPhone, '+90 5XX XXX XX XX', { keyboardType: 'phone-pad' })}
-          {field('Hesap şifresi', password, setPassword, 'En az 8 karakter', { secureTextEntry: true })}
-          <Text style={styles.hint}>Daha önce hesap oluşturduysanız giriş yaptıktan sonra bu formu doldurabilirsiniz.</Text>
+          <Text style={styles.section}>{t.companyInformation}</Text>
+          {field(t.companyTitle, companyName, setCompanyName, t.companyNamePlaceholder)}
+          {field(t.contactPerson, contactName, setContactName, t.fullNamePlaceholder)}
+          {field(t.emailAddress, email, setEmail, t.companyEmailPlaceholder, { keyboardType: 'email-address' })}
+          {field(t.phoneNumber, phone, setPhone, t.phonePlaceholder, { keyboardType: 'phone-pad' })}
+          {field(t.accountPassword, password, setPassword, t.passwordEightChars, { secureTextEntry: true })}
+          <Text style={styles.hint}>{t.existingAccountHint}</Text>
         </View>
 
         {vehicles.map((vehicle, index) => (
           <View style={styles.card} key={index}>
             <View style={styles.vehicleHeader}>
-              <Text style={styles.section}>ARAÇ {index + 1}</Text>
+              <Text style={styles.section}>{t.vehicleNumber} {index + 1}</Text>
               {vehicles.length > 1 && (
                 <TouchableOpacity onPress={() => removeVehicle(index)}>
-                  <Text style={styles.remove}>Aracı kaldır</Text>
+                  <Text style={styles.remove}>{t.removeVehicle}</Text>
                 </TouchableOpacity>
               )}
             </View>
-            {field('Araç plakası', vehicle.plate, v => updateVehicle(index, 'plate', v), '16 ABC 123')}
-            {field('Taşıma kapasitesi (ton)', vehicle.capacity, v => updateVehicle(index, 'capacity', v), 'Örn. 3.5', { keyboardType: 'numeric' })}
-            {field('Dorse plakası (3,5 ton üzeri araçlarda zorunlu)', vehicle.trailerPlate, v => updateVehicle(index, 'trailerPlate', v), 'Dorse plakası')}
-            {field('Ruhsat seri numarası', vehicle.registrationSerial, v => updateVehicle(index, 'registrationSerial', v), 'Seri numarası')}
-            {field('Marka', vehicle.make, v => updateVehicle(index, 'make', v), 'Araç markası')}
-            {field('Model', vehicle.model, v => updateVehicle(index, 'model', v), 'Araç modeli')}
-            {field('Model yılı', vehicle.year, v => updateVehicle(index, 'year', v), 'Örn. 2022', { keyboardType: 'numeric' })}
+            {field(t.vehiclePlate, vehicle.plate, v => updateVehicle(index, 'plate', v), '16 ABC 123')}
+            {field(t.capacityTon, vehicle.capacity, v => updateVehicle(index, 'capacity', v), t.capacityExample, { keyboardType: 'numeric' })}
+            {field(t.trailerRequiredLabel, vehicle.trailerPlate, v => updateVehicle(index, 'trailerPlate', v), t.trailerPlatePlaceholder)}
+            {field(t.registrationSerial, vehicle.registrationSerial, v => updateVehicle(index, 'registrationSerial', v), t.serialPlaceholder)}
+            {field(t.brandLabel, vehicle.make, v => updateVehicle(index, 'make', v), t.vehicleBrandPlaceholder)}
+            {field(t.modelLabel, vehicle.model, v => updateVehicle(index, 'model', v), t.vehicleModelPlaceholder)}
+            {field(t.modelYear, vehicle.year, v => updateVehicle(index, 'year', v), t.yearExample, { keyboardType: 'numeric' })}
           </View>
         ))}
 
         {vehicles.length < 3 && (
           <TouchableOpacity style={styles.addButton} onPress={addVehicle}>
-            <Text style={styles.addText}>+ ARAÇ EKLE ({vehicles.length}/3)</Text>
+            <Text style={styles.addText}>{t.addVehicle} ({vehicles.length}/3)</Text>
           </TouchableOpacity>
         )}
 
@@ -243,11 +261,11 @@ export default function CarrierRegisterScreen() {
           {loading ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.submitText}>BAŞVURUYU GÖNDER</Text>
+            <Text style={styles.submitText}>{t.submitApplication}</Text>
           )}
         </TouchableOpacity>
 
-        <Text style={styles.footer}>Başvurunuz yönetici onayına sunulacaktır.</Text>
+        <Text style={styles.footer}>{t.applicationFooter}</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
