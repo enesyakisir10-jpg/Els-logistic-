@@ -103,6 +103,7 @@ export default function DriverScreen() {
   const [checking, setChecking] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loads, setLoads] = useState<DriverLoad[]>([]);
+  const [highlightedLoadId, setHighlightedLoadId] = useState<string | null>(null);
   const [loadsLoaded, setLoadsLoaded] = useState(false);
   const [driverDetails, setDriverDetails] = useState<DriverDetails | null>(null);
   const [vehicleLoyalty, setVehicleLoyalty] = useState<DriverVehicleLoyalty | null>(null);
@@ -180,6 +181,34 @@ export default function DriverScreen() {
 
   useEffect(() => {
     fetchLoads();
+  }, [fetchLoads]);
+
+  useEffect(() => {
+    let active = true;
+
+    const handleNotification = (response: Notifications.NotificationResponse) => {
+      const data = response.notification.request.content.data as {
+        screen?: string;
+        loadId?: string;
+      };
+
+      if (data?.screen !== 'driver' || typeof data.loadId !== 'string') return;
+
+      setHighlightedLoadId(data.loadId);
+      void fetchLoads();
+    };
+
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener(handleNotification);
+
+    void Notifications.getLastNotificationResponseAsync().then(response => {
+      if (active && response) handleNotification(response);
+    });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
   }, [fetchLoads]);
 
   const uploadEvidence = async (
@@ -495,7 +524,7 @@ export default function DriverScreen() {
           </View>
         ) : (
           loads.map((load) => (
-            <View key={load.id} style={s.card}>
+            <View key={load.id} style={[s.card, highlightedLoadId === load.id && s.highlightedCard]}>
               <View style={s.cardTop}>
                 <Text style={s.loadNumber}>Yük: {load.load_number || 'Numara bekleniyor'}</Text>
                 <Text style={s.status}>{statusNames[load.status] || load.status}</Text>
@@ -674,6 +703,7 @@ const s = StyleSheet.create({
   emptyTitle: { color: '#10243E', fontSize: 17, fontWeight: '800' },
   emptyText: { color: '#68768A', fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 21 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 17, marginBottom: 14, borderWidth: 1, borderColor: '#E3E8EF' },
+  highlightedCard: { borderColor: '#D9A441', borderWidth: 3, backgroundColor: '#FFF9EA' },
   cardTop: { marginBottom: 16 },
   loadNumber: { color: '#10243E', fontSize: 17, fontWeight: '900' },
   status: { color: '#9A6A12', fontSize: 13, fontWeight: '800', marginTop: 7 },

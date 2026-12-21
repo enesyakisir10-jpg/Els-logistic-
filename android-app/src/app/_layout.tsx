@@ -24,25 +24,23 @@ export default function RootLayout() {
         if (!active) return;
 
         if (segments[0] === 'carrier-register' || segments[0] === 'driver-register') {
-          if (user) {
-            void registerPushNotifications();
-          }
           return;
         }
 
         if (user === null) {
-          void unregisterPushNotifications();
           if (segments.length > 0) {
             router.replace('/' as never);
           }
           return;
         }
 
-        void registerPushNotifications();
-
         const profile = await getUserProfile(user.id);
 
         if (!active) return;
+
+        if (profile.role === "carrier" || profile.role === "driver") {
+          void registerPushNotifications();
+        }
 
         const target = `/${profile.role}`;
 

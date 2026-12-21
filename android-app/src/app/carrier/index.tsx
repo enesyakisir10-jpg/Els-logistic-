@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
+import * as Notifications from 'expo-notifications';
 
 type CompanyVehicle = {
   id: string;
@@ -71,6 +72,7 @@ export default function CarrierScreen() {
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [highlightedLoadId, setHighlightedLoadId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submittingId, setSubmittingId] = useState('');
@@ -202,6 +204,34 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     setLoading(false);
   }
+
+  useEffect(() => {
+    let active = true;
+
+    const handleNotification = (response: Notifications.NotificationResponse) => {
+      const data = response.notification.request.content.data as {
+        screen?: string;
+        loadId?: string;
+      };
+
+      if (data?.screen !== 'carrier' || typeof data.loadId !== 'string') return;
+
+      setHighlightedLoadId(data.loadId);
+      void loadOffers();
+    };
+
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener(handleNotification);
+
+    void Notifications.getLastNotificationResponseAsync().then(response => {
+      if (active && response) handleNotification(response);
+    });
+
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -856,7 +886,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           </View>
         ) : (
           pendingOffers.map(offer => (
-            <View key={offer.load_id} style={s.offerCard}>
+            <View key={offer.load_id} style={[s.offerCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
               <View style={s.offerTop}>
                 <Text style={s.loadNumber}>{offer.load_number}</Text>
                 <Text style={s.pendingBadge}>YANIT BEKLİYOR</Text>
@@ -951,7 +981,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           </View>
         ) : (
           acceptedOffers.map(offer => (
-            <View key={offer.load_id} style={s.acceptedCard}>
+            <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
               <View style={s.offerTop}>
                 <Text style={s.loadNumber}>{offer.load_number}</Text>
                 <Text style={s.acceptedBadge}>KABUL EDİLDİ</Text>
@@ -1162,6 +1192,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E4E9F0',
   },
+  highlightedOfferCard: { borderColor: '#D9A441', borderWidth: 3, backgroundColor: '#FFF9EA' },
   acceptedCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
