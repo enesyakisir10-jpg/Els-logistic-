@@ -73,6 +73,10 @@ type AdminLoad = {
   pickup_at: string | null;
   delivery_at: string | null;
   customs_location: string | null;
+  pickup_customs_location: string | null;
+  delivery_customs_location: string | null;
+  driver_id: string | null;
+  vehicle_id: string | null;
   cargo_type: string | null;
   cargo_description: string | null;
   tonnage: number | null;
@@ -158,7 +162,8 @@ export default function AdminScreen() {
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [pickupAddressEdits, setPickupAddressEdits] = useState<Record<string, string>>({});
   const [deliveryAddressEdits, setDeliveryAddressEdits] = useState<Record<string, string>>({});
-  const [customsLocationEdits, setCustomsLocationEdits] = useState<Record<string, string>>({});
+  const [pickupCustomsLocationEdits, setPickupCustomsLocationEdits] = useState<Record<string, string>>({});
+  const [deliveryCustomsLocationEdits, setDeliveryCustomsLocationEdits] = useState<Record<string, string>>({});
   const [showLoadForm, setShowLoadForm] = useState(false);
   const [loadPickup, setLoadPickup] = useState('');
   const [loadDelivery, setLoadDelivery] = useState('');
@@ -226,7 +231,7 @@ export default function AdminScreen() {
 
     const { data, error: fetchError } = await supabase
       .from('loads')
-      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
+      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, pickup_customs_location, delivery_customs_location, driver_id, vehicle_id, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
       .order('created_at', { ascending: false });
 
     if (fetchError) {
@@ -494,9 +499,10 @@ export default function AdminScreen() {
   async function saveLoadAddresses(loadId: string) {
     const pickup = pickupAddressEdits[loadId]?.trim() || '';
     const delivery = deliveryAddressEdits[loadId]?.trim() || '';
-    const customs = customsLocationEdits[loadId]?.trim() || null;
+    const pickupCustoms = pickupCustomsLocationEdits[loadId]?.trim() || null;
+    const deliveryCustoms = deliveryCustomsLocationEdits[loadId]?.trim() || null;
 
-    if (pickup.length == 0 || delivery.length == 0) {
+    if (!pickup || !delivery) {
       Alert.alert('Eksik adres', 'Alış ve teslimat adreslerinin ikisini de girin.');
       return;
     }
@@ -506,7 +512,8 @@ export default function AdminScreen() {
       p_load_id: loadId,
       p_pickup_address: pickup,
       p_delivery_address: delivery,
-      p_customs_location: customs,
+      p_pickup_customs_location: pickupCustoms,
+      p_delivery_customs_location: deliveryCustoms,
     });
     setLoading(false);
 
@@ -515,7 +522,7 @@ export default function AdminScreen() {
       return;
     }
 
-    Alert.alert('Başarılı', 'Alış, gümrük ve teslimat adresleri kaydedildi.');
+    Alert.alert('Başarılı', 'Alış, teslimat ve iki gümrük adresi kaydedildi.');
     await loadLoads();
   }
 
@@ -1152,8 +1159,11 @@ export default function AdminScreen() {
                 <View key={load.id} style={s.card}>
                   <Text style={s.cardTitle}>{load.load_number}</Text>
                   <Text style={s.detail}>Taşıyıcı firma: {load.carrier_company_name || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Sürücü: {drivers.find(driver => driver.id === load.driver_id)?.full_name || (load.driver_id ? 'Sürücü bilgisi bulunamadı' : 'Henüz atanmadı')}</Text>
+                  <Text style={s.detail}>Araç plakası: {vehicles.find(vehicle => vehicle.id === load.vehicle_id)?.plate_number || (load.vehicle_id ? 'Araç bilgisi bulunamadı' : 'Henüz atanmadı')}</Text>
                   <Text style={s.detail}>Alış: {load.pickup_address}</Text>
-                  <Text style={s.detail}>Gümrük: {load.customs_location || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Alış gümrüğü: {load.pickup_customs_location || 'Belirtilmedi'}</Text>
+                  <Text style={s.detail}>Teslimat gümrüğü: {load.delivery_customs_location || load.customs_location || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Teslimat: {load.delivery_address}</Text>
                   <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Açıklama: {load.cargo_description || 'Belirtilmedi'}</Text>
@@ -1173,48 +1183,19 @@ export default function AdminScreen() {
 
                   {load.carrier_offer_status === 'accepted' && (
                     <View>
-                      {(load.status === 'created' || load.status === 'rejected' || load.status === 'assigned') && (
+                      {['created', 'rejected', 'assigned', 'accepted', 'loading', 'in_transit'].includes(load.status) && (
                         <>
-                          <Text style={s.sectionTitle}>Ayrıntılı alış ve teslimat adresleri</Text>
-                          <TextInput style={s.input} placeholder="Tam alış adresi (sokak, bina, posta kodu)" value={pickupAddressEdits[load.id] ?? load.pickup_address ?? ''} onChangeText={value => setPickupAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
-                          <TextInput style={s.input} placeholder="Tam teslimat adresi (sokak, bina, posta kodu)" value={deliveryAddressEdits[load.id] ?? load.delivery_address ?? ''} onChangeText={value => setDeliveryAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
-                          <TextInput style={s.input} placeholder="Gümrük konumu (isteğe bağlı)" value={customsLocationEdits[load.id] ?? load.customs_location ?? ''} onChangeText={value => setCustomsLocationEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <Text style={s.sectionTitle}>Alış, teslimat ve gümrük adreslerini düzenle</Text>
+                          <TextInput style={s.input} placeholder="Tam alış adresi" value={pickupAddressEdits[load.id] ?? load.pickup_address ?? ''} onChangeText={value => setPickupAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <TextInput style={s.input} placeholder="Tam teslimat adresi" value={deliveryAddressEdits[load.id] ?? load.delivery_address ?? ''} onChangeText={value => setDeliveryAddressEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <TextInput style={s.input} placeholder="Alış gümrüğü (isteğe bağlı)" value={pickupCustomsLocationEdits[load.id] ?? load.pickup_customs_location ?? ''} onChangeText={value => setPickupCustomsLocationEdits(prev => ({ ...prev, [load.id]: value }))} />
+                          <TextInput style={s.input} placeholder="Teslimat gümrüğü (isteğe bağlı)" value={deliveryCustomsLocationEdits[load.id] ?? load.delivery_customs_location ?? load.customs_location ?? ''} onChangeText={value => setDeliveryCustomsLocationEdits(prev => ({ ...prev, [load.id]: value }))} />
                           <Pressable style={s.primaryButton} onPress={() => saveLoadAddresses(load.id)} disabled={loading}>
                             <Text style={s.buttonText}>ADRESLERİ KAYDET</Text>
                           </Pressable>
                         </>
                       )}
-                      {(load.status === 'created' || load.status === 'rejected') && (
-                        <>
-                          <Text style={s.sectionTitle}>Sürücü seçin</Text>
-                      {drivers.filter(driver => driver.company_id === load.carrier_company_id && driver.active).map(driver => (
-                        <Pressable
-                          key={driver.id}
-                          style={[s.card, { borderWidth: 2, borderColor: selectedDriverId === driver.id ? '#D9A441' : '#E2E6ED' }]}
-                          onPress={() => setSelectedDriverId(driver.id)}
-                        >
-                          <Text style={s.cardTitle}>{driver.full_name}</Text>
-                          <Text style={s.muted}>{selectedDriverId === driver.id ? '✓ Sürücü seçildi' : 'Seçmek için dokun'}</Text>
-                        </Pressable>
-                      ))}
-
-                      <Text style={s.sectionTitle}>Araç seçin</Text>
-                      {vehicles.filter(vehicle => vehicle.company_id === load.carrier_company_id && vehicle.active).map(vehicle => (
-                        <Pressable
-                          key={vehicle.id}
-                          style={[s.card, { borderWidth: 2, borderColor: selectedVehicleId === vehicle.id ? '#D9A441' : '#E2E6ED' }]}
-                          onPress={() => setSelectedVehicleId(vehicle.id)}
-                        >
-                          <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
-                          <Text style={s.muted}>{selectedVehicleId === vehicle.id ? '✓ Araç seçildi' : 'Seçmek için dokun'}</Text>
-                        </Pressable>
-                      ))}
-
-                          <Pressable style={s.primaryButton} onPress={() => assignLoad(load.id)} disabled={loading}>
-                            <Text style={s.buttonText}>SÜRÜCÜ VE ARACI ATA</Text>
-                          </Pressable>
-                        </>
-                      )}
+                      {!load.driver_id && <Text style={s.muted}>Taşıyıcı firma sürücü ve araç atamasını kendi panelinden yapacak.</Text>}
                     </View>
                   )}
                 </View>

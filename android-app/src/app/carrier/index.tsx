@@ -59,6 +59,8 @@ type Offer = {
   pickup_at: string | null;
   delivery_at: string | null;
   customs_location: string | null;
+  pickup_customs_location: string | null;
+  delivery_customs_location: string | null;
   agreed_price: number;
   currency: string;
   offer_status: string;
@@ -77,6 +79,8 @@ type CompletedCarrierLoad = {
   pickup_at: string | null;
   delivery_at: string | null;
   customs_location: string | null;
+  pickup_customs_location: string | null;
+  delivery_customs_location: string | null;
   agreed_price: number;
   currency: string;
   status: string;
@@ -105,6 +109,9 @@ export default function CarrierScreen() {
   const [companyDrivers, setCompanyDrivers] = useState<CompanyDriver[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
   const [assigningDriverId, setAssigningDriverId] = useState<string | null>(null);
+  const [selectedLoadDrivers, setSelectedLoadDrivers] = useState<Record<string, string>>({});
+  const [selectedLoadVehicles, setSelectedLoadVehicles] = useState<Record<string, string>>({});
+
   const [driverName, setDriverName] = useState('');
 const [driverEmail, setDriverEmail] = useState('');
 const [driverPhone, setDriverPhone] = useState('');
@@ -208,13 +215,55 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setAssigningDriverId(null);
   }
 
+  async function assignDriverAndVehicle(loadId: string, loadNumber: string) {
+    const driverProfileId = selectedLoadDrivers[loadId];
+    const vehicleId = selectedLoadVehicles[loadId];
+
+    if (!driverProfileId || !vehicleId) {
+      Alert.alert('Eksik seçim', 'Bir sürücü ve araç seçmelisiniz.');
+      return;
+    }
+
+    setAssigningDriverId(loadId);
+    setError('');
+    setNotice('');
+
+    const { error: assignmentError } = await supabase.rpc(
+      'assign_my_carrier_load_to_driver',
+      {
+        p_load_id: loadId,
+        p_driver_profile_id: driverProfileId,
+        p_vehicle_id: vehicleId,
+      }
+    );
+
+    if (assignmentError) {
+      setError('Sürücü ve araç atanamadı: ' + assignmentError.message);
+    } else {
+      setNotice(`${loadNumber} numaralı yüke sürücü ve araç atandı.`);
+      setSelectedLoadDrivers(prev => {
+        const next = { ...prev };
+        delete next[loadId];
+        return next;
+      });
+      setSelectedLoadVehicles(prev => {
+        const next = { ...prev };
+        delete next[loadId];
+        return next;
+      });
+      await Promise.all([loadOffers(), loadCompanyDrivers()]);
+    }
+
+    setAssigningDriverId(null);
+  }
+
   async function loadOffers() {
     setLoading(true);
     setError('');
 
     const [offersResult, historyResult] = await Promise.all([
-      supabase.rpc('get_carrier_load_offers'),
-      supabase.rpc('get_my_carrier_completed_loads'),
+      supabase.rpc('get_carrier_load_offers_v2'),
+      supabase.rpc('get_my_carrier_completed_loads_v2'),
     ]);
 
     if (offersResult.error) {
@@ -1031,23 +1080,113 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
             </Text>
           </View>
         ) : (
-          acceptedOffers.map(offer => (
-            <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
-              <View style={s.offerTop}>
-                <Text style={s.loadNumber}>{offer.load_number}</Text>
-                <Text style={s.acceptedBadge}>KABUL EDİLDİ</Text>
+          acceptedOffers.map(offer => {
+            const availableDrivers = companyDrivers.filter(
+              driver => driver.active && driver.is_available
+            );
+            return (
+              <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
+                <View style={s.offerTop}>
+                  <Text style={s.loadNumber}>{offer.load_number}</Text>
+                  <Text style={s.acceptedBadge}>KABUL EDİLDİ</Text>
+                </View>
+                <Text style={s.price}>
+                  {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
+                </Text>
+                <Text style={s.detail}>
+                  {offer.pickup_address} → {offer.delivery_address}
+                </Text>
+
+                {!!offer.pickup_customs_location && (
+                  <Text style={s.infoText}>Alış gümrüğü: {offer.pickup_customs_location}</Text>
+                )}
+                {!!(offer.delivery_customs_location || offer.customs_location) && (
+                  <Text style={s.infoText}>Teslimat gümrüğü: {offer.delivery_customs_location || offer.customs_location}</Text>
+                )}
+
+                <Text style={[s.detailLabel, { marginTop: 14 }]}>SÜRÜCÜ SEÇ</Text>
+                {availableDrivers.length === 0 ? (
+                  <Text style={s.infoText}>Müsait ve aktif sürücü bulunmuyor.</Text>
+                ) : availableDrivers.map(driver => (
+                  <Pressable
+                    key={driver.profile_id}
+                    onPress={() => setSelectedLoadDrivers(prev => ({ ...prev, [offer.load_id]: driver.profile_id }))}
+                    style={{
+                      padding: 11,
+                      marginTop: 6,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: selectedLoadDrivers[offer.load_id] === driver.profile_id ? '#D9A441' : '#394150',
+                      backgroundColor: selectedLoadDrivers[offer.load_id] === driver.profile_id ? '#332B1D' : '#202833',
+                    }}
+                  >
+                    <Text style={s.detail}>
+                      {selectedLoadDrivers[offer.load_id] === driver.profile_id ? '✓ ' : ''}
+                      {driver.full_name || 'İsimsiz sürücü'}
+                      {driver.phone ? ` · ${driver.phone}` : ''}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <Text style={[s.detailLabel, { marginTop: 14 }]}>ARAÇ SEÇ</Text>
+                {companyVehicles.length === 0 ? (
+                  <Text style={s.infoText}>Aktif araç bulunmuyor.</Text>
+                ) : companyVehicles.map(vehicle => (
+                  <Pressable
+                    key={vehicle.id}
+                    onPress={() => setSelectedLoadVehicles(prev => ({ ...prev, [offer.load_id]: vehicle.id }))}
+                    style={{
+                      padding: 11,
+                      marginTop: 6,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#D9A441' : '#394150',
+                      backgroundColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#332B1D' : '#202833',
+                    }}
+                  >
+                    <Text style={s.detail}>
+                      {selectedLoadVehicles[offer.load_id] === vehicle.id ? '✓ ' : ''}
+                      {vehicle.plate_number}
+                      {vehicle.brand || vehicle.model ? ` · ${[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}` : ''}
+                    </Text>
+                  </Pressable>
+                ))}
+
+                <Pressable
+                  disabled={
+                    assigningDriverId === offer.load_id ||
+                    !selectedLoadDrivers[offer.load_id] ||
+                    !selectedLoadVehicles[offer.load_id] ||
+                    availableDrivers.length === 0 ||
+                    companyVehicles.length === 0
+                  }
+                  onPress={() => void assignDriverAndVehicle(offer.load_id, offer.load_number)}
+                  style={{
+                    marginTop: 16,
+                    padding: 14,
+                    borderRadius: 9,
+                    alignItems: 'center',
+                    backgroundColor:
+                      assigningDriverId === offer.load_id ||
+                      !selectedLoadDrivers[offer.load_id] ||
+                      !selectedLoadVehicles[offer.load_id] ||
+                      availableDrivers.length === 0 ||
+                      companyVehicles.length === 0
+                        ? '#555B63'
+                        : '#D9A441',
+                  }}
+                >
+                  {assigningDriverId === offer.load_id ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={{ color: '#111827', fontWeight: '800' }}>
+                      SÜRÜCÜ VE ARACI BU YÜKE ATA
+                    </Text>
+                  )}
+                </Pressable>
               </View>
-              <Text style={s.price}>
-                {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
-              </Text>
-              <Text style={s.detail}>
-                {offer.pickup_address} → {offer.delivery_address}
-              </Text>
-              <Text style={s.infoText}>
-                Araç ve sürücü ataması yönetici tarafından yapılacaktır.
-              </Text>
-            </View>
-          ))
+            );
+          })
         )}
           </>
         ) : (

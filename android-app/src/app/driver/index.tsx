@@ -56,6 +56,8 @@ type DriverLoad = {
   pickup_at: string | null;
   delivery_at: string | null;
   customs_location: string | null;
+  pickup_customs_location: string | null;
+  delivery_customs_location: string | null;
   status: string;
 };
 
@@ -152,7 +154,7 @@ export default function DriverScreen() {
 
 
       const { data, error: loadError } = await supabase.rpc(
-        'get_my_driver_loads_v2'
+        'get_my_driver_loads_v3'
       );
 
       if (loadError) throw loadError;
@@ -578,16 +580,30 @@ export default function DriverScreen() {
                 <Text style={s.addressCopyButtonText}>ADRESİ KOPYALA</Text>
               </Pressable>
 
-              {load.customs_location ? <>
-                <Text style={s.fieldLabel}>GÜMRÜK</Text>
-                <Text style={s.fieldValue}>{load.customs_location}</Text>
-                <Pressable
-                  style={s.addressCopyButton}
-                  onPress={() => copyAddress('Gümrük adresi', load.customs_location)}
-                >
-                  <Text style={s.addressCopyButtonText}>GÜMRÜK ADRESİNİ KOPYALA</Text>
-                </Pressable>
-              </> : null}
+              {(load.pickup_customs_location || load.delivery_customs_location || load.customs_location) ? (
+                <>
+                  {!!load.pickup_customs_location && <>
+                    <Text style={s.fieldLabel}>ALIŞ GÜMRÜĞÜ</Text>
+                    <Text style={s.fieldValue}>{load.pickup_customs_location}</Text>
+                    <Pressable
+                      style={s.addressCopyButton}
+                      onPress={() => copyAddress('Alış gümrüğü adresi', load.pickup_customs_location)}
+                    >
+                      <Text style={s.addressCopyButtonText}>ALIŞ GÜMRÜĞÜNÜ KOPYALA</Text>
+                    </Pressable>
+                  </>}
+                  {!!(load.delivery_customs_location || load.customs_location) && <>
+                    <Text style={s.fieldLabel}>TESLİMAT GÜMRÜĞÜ</Text>
+                    <Text style={s.fieldValue}>{load.delivery_customs_location || load.customs_location}</Text>
+                    <Pressable
+                      style={s.addressCopyButton}
+                      onPress={() => copyAddress('Teslimat gümrüğü adresi', load.delivery_customs_location || load.customs_location)}
+                    >
+                      <Text style={s.addressCopyButtonText}>TESLİMAT GÜMRÜĞÜNÜ KOPYALA</Text>
+                    </Pressable>
+                  </>}
+                </>
+              ) : null}
 
               <View style={s.details}>
                 <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
@@ -724,12 +740,14 @@ export default function DriverScreen() {
                     <Text style={s.fieldLabel}>TESLİMAT ADRESİ</Text>
                     <Text style={s.fieldValue}>{selectedHistoryLoad?.delivery_address || 'Belirtilmedi'}</Text>
 
-                    {selectedHistoryLoad?.customs_location ? (
-                      <>
-                        <Text style={s.fieldLabel}>GÜMRÜK</Text>
-                        <Text style={s.fieldValue}>{selectedHistoryLoad.customs_location}</Text>
-                      </>
-                    ) : null}
+                    {!!selectedHistoryLoad?.pickup_customs_location && <>
+                      <Text style={s.fieldLabel}>ALIŞ GÜMRÜĞÜ</Text>
+                      <Text style={s.fieldValue}>{selectedHistoryLoad.pickup_customs_location}</Text>
+                    </>}
+                    {!!(selectedHistoryLoad?.delivery_customs_location || selectedHistoryLoad?.customs_location) && <>
+                      <Text style={s.fieldLabel}>TESLİMAT GÜMRÜĞÜ</Text>
+                      <Text style={s.fieldValue}>{selectedHistoryLoad?.delivery_customs_location || selectedHistoryLoad?.customs_location}</Text>
+                    </>}
 
                     <Text style={s.fieldLabel}>YÜK BİLGİSİ</Text>
                     <Text style={s.fieldValue}>{selectedHistoryLoad?.cargo_type || 'Belirtilmedi'}</Text>
