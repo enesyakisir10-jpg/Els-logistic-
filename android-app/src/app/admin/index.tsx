@@ -1,10 +1,54 @@
 import { useEffect, useState } from 'react';
 import {View, Text, StyleSheet, ActivityIndicator, ScrollView,
-  Pressable, Alert, RefreshControl, TextInput, Linking} from 'react-native';
+  Pressable, Alert, RefreshControl, TextInput, Linking, Share} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
 import { WebView } from 'react-native-webview';
+
+function parseAdminDateInput(value: string, withTime: boolean): Date | null {
+  const pattern = withTime
+    ? /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})$/
+    : /^(\d{2})\.(\d{2})\.(\d{4})$/;
+  const match = value.trim().match(pattern);
+  if (!match) return null;
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const hour = withTime ? Number(match[4]) : 12;
+  const minute = withTime ? Number(match[5]) : 0;
+
+  const date = new Date(year, month - 1, day, hour, minute);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day ||
+    date.getHours() !== hour ||
+    date.getMinutes() !== minute
+  ) return null;
+
+  return date;
+}
+
+function formatAdminDate(value: string | null, includeTime = false): string {
+  if (!value) return 'Belirtilmedi';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Belirtilmedi';
+
+  const formatted = date.toLocaleDateString('tr-TR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+
+  return includeTime
+    ? `${formatted} ${date.toLocaleTimeString('tr-TR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+    : formatted;
+}
 
 type LiveVehicleLocation = {
   vehicle_id: string;
@@ -154,6 +198,7 @@ export default function AdminScreen() {
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [documents, setDocuments] = useState<AdminDocument[]>([]);
   const [liveLocations, setLiveLocations] = useState<LiveVehicleLocation[]>([]);
+  const [selectedMapVehicleId, setSelectedMapVehicleId] = useState('');
   const [documentReasons, setDocumentReasons] = useState<Record<string, string>>({});
 
 
@@ -554,16 +599,26 @@ export default function AdminScreen() {
       return;
     }
 
-    const pickupDate = new Date(loadPickupAt.trim().replace(' ', 'T'));
-    const deliveryDate = new Date(loadDeliveryAt.trim().replace(' ', 'T'));
+    const pickupDate = parseAdminDateInput(loadPickupAt, true);
+    const deliveryDate = parseAdminDateInput(loadDeliveryAt, false);
 
-    if (Number.isNaN(pickupDate.getTime()) || Number.isNaN(deliveryDate.getTime())) {
-      Alert.alert('Hatalı tarih', 'Tarihleri YYYY-AA-GG SS:DD biçiminde girin. Örnek: 2026-12-20 09:30');
+    if (!pickupDate || !deliveryDate) {
+      Alert.alert(
+        'Hatalı tarih',
+        'Alış tarihini GG.AA.YYYY SS:DD, teslim tarihini GG.AA.YYYY biçiminde girin. Örnek: 22.12.2026 09:30 ve 24.12.2026'
+      );
       return;
     }
 
-    if (deliveryDate <= pickupDate) {
-      Alert.alert('Hatalı tarih', 'Teslimat tarihi alış tarihinden sonra olmalıdır.');
+    const pickupDay = new Date(
+      pickupDate.getFullYear(), pickupDate.getMonth(), pickupDate.getDate()
+    );
+    const deliveryDay = new Date(
+      deliveryDate.getFullYear(), deliveryDate.getMonth(), deliveryDate.getDate()
+    );
+
+    if (deliveryDay < pickupDay) {
+      Alert.alert('Hatalı tarih', 'Teslimat tarihi alış tarihinden önce olamaz.');
       return;
     }
 
@@ -857,7 +912,18 @@ export default function AdminScreen() {
       <div id="map"></div>
       <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
       <script>
-        const map = L.map('map').setView([39.0, 35.0], 6);
+        const map = L.map('map', {
+          zoomAnimation: true,
+          fadeAnimation: true,
+          markerZoomAnimation: true,
+          inertia: true,
+          inertiaDeceleration: 3000,
+          inertiaMaxSpeed: 1500,
+          easeLinearity: 0.2,
+          zoomSnap: 0.5,
+          zoomDelta: 0.5,
+          bounceAtZoomLimits: false
+        }).setView([39.0, 35.0], 6);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
           attribution: '&copy; OpenStreetMap contributors'
         }).addTo(map);
@@ -884,6 +950,12 @@ export default function AdminScreen() {
             safe(item.company_name) + '<br>' +
             'Son kayıt: ' + safe(new Date(item.recorded_at).toLocaleString('tr-TR'))
           );
+          marker.on('click', () => {
+            window.ReactNativeWebView?.postMessage(JSON.stringify({
+              type: 'selectVehicle',
+              vehicleId: item.vehicle_id
+            }));
+          });
           bounds.push([lat, lng]);
         });
 
@@ -1259,10 +1331,10 @@ export default function AdminScreen() {
                 ))}
 
                 <TextInput style={s.input} placeholder="Alış şehri (örn. Bursa, Türkiye) *" value={loadPickup} onChangeText={setLoadPickup} />
-                <TextInput style={s.input} placeholder="Alış tarihi ve saati (YYYY-AA-GG SS:DD) *" value={loadPickupAt} onChangeText={setLoadPickupAt} />
+                <TextInput style={s.input} placeholder="Alış tarihi ve saati (GG.AA.YYYY SS:DD) *" value={loadPickupAt} onChangeText={setLoadPickupAt} />
                 <TextInput style={s.input} placeholder="Gümrük konumu" value={loadCustoms} onChangeText={setLoadCustoms} />
                 <TextInput style={s.input} placeholder="Teslimat şehri (örn. Hamburg, Almanya) *" value={loadDelivery} onChangeText={setLoadDelivery} />
-                <TextInput style={s.input} placeholder="Teslimat tarihi ve saati (YYYY-AA-GG SS:DD) *" value={loadDeliveryAt} onChangeText={setLoadDeliveryAt} />
+                <TextInput style={s.input} placeholder="Teslimat tarihi (GG.AA.YYYY) *" value={loadDeliveryAt} onChangeText={setLoadDeliveryAt} />
                 <TextInput style={s.input} placeholder="Yük türü" value={loadCargoType} onChangeText={setLoadCargoType} />
                 <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
                 <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
@@ -1295,6 +1367,8 @@ export default function AdminScreen() {
                   <Text style={s.detail}>Alış gümrüğü: {load.pickup_customs_location || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Teslimat gümrüğü: {load.delivery_customs_location || load.customs_location || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Teslimat: {load.delivery_address}</Text>
+                  <Text style={s.detail}>Alış tarihi: {formatAdminDate(load.pickup_at, true)}</Text>
+                  <Text style={s.detail}>Teslim tarihi: {formatAdminDate(load.delivery_at)}</Text>
                   <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Açıklama: {load.cargo_description || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
@@ -1553,8 +1627,45 @@ export default function AdminScreen() {
                 source={{ html: mapHtml }}
                 javaScriptEnabled
                 domStorageEnabled
+                scrollEnabled={false}
+                bounces={false}
+                overScrollMode="never"
+                androidLayerType="hardware"
+                onMessage={(event) => {
+                  try {
+                    const message = JSON.parse(event.nativeEvent.data);
+                    if (message.type === 'selectVehicle' &&
+                        liveLocations.some(item => item.vehicle_id === message.vehicleId)) {
+                      setSelectedMapVehicleId(message.vehicleId);
+                    }
+                  } catch {
+                    // Geçersiz WebView mesajı yok sayılır.
+                  }
+                }}
                 style={{ height: 360, marginTop: 14, borderRadius: 10 }}
               />
+              {(() => {
+                const selected = liveLocations.find(item => item.vehicle_id === selectedMapVehicleId);
+                if (!selected) return null;
+                const mapUrl = `https://www.google.com/maps/search/?api=1&query=${Number(selected.latitude)},${Number(selected.longitude)}`;
+                return (
+                  <View style={[s.card, { marginTop: 12, marginBottom: 0 }]}>
+                    <Text style={s.cardTitle}>{selected.plate_number}</Text>
+                    <Text style={s.detail}>Sürücü: {selected.driver_name}</Text>
+                    <Text style={s.detail}>Firma: {selected.company_name}</Text>
+                    <Text style={s.detail}>Son konum: {new Date(selected.recorded_at).toLocaleString('tr-TR')}</Text>
+                    <Pressable
+                      style={s.primaryButton}
+                      onPress={() => Share.share({
+                        title: `Lunaris - ${selected.plate_number}`,
+                        message: `Araç: ${selected.plate_number}\nSürücü: ${selected.driver_name}\nSon konum: ${new Date(selected.recorded_at).toLocaleString('tr-TR')}\nKonum: ${mapUrl}`
+                      })}
+                    >
+                      <Text style={s.buttonText}>KONUMU PAYLAŞ</Text>
+                    </Pressable>
+                  </View>
+                );
+              })()}
               <Text style={s.detail}>
                 Haritada görünen araç: {liveLocations.length}
               </Text>
@@ -1646,10 +1757,10 @@ const s = StyleSheet.create({
   summaryNumber: { color: '#10243E', fontSize: 30, fontWeight: '900' },
   summaryLabel: { color: '#68768A', fontSize: 13, marginTop: 3 },
   overviewStatsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginBottom: 14 },
-  overviewStatCard: { flexGrow: 1, flexBasis: '30%', minWidth: 96, backgroundColor: '#10243E', borderRadius: 12, paddingVertical: 16, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', elevation: 3 },
-  overviewStatNumber: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', marginBottom: 7 },
-  overviewStatLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '800', textAlign: 'center', minHeight: 32 },
-  overviewStatHint: { color: '#FFFFFF', opacity: 0.78, fontSize: 10, textAlign: 'center', marginTop: 7 },
+  overviewStatCard: { flexGrow: 1, flexBasis: '30%', minWidth: 96, backgroundColor: '#FFFFFF', borderRadius: 12, paddingVertical: 16, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', elevation: 3 },
+  overviewStatNumber: { color: '#10243E', fontSize: 28, fontWeight: '900', marginBottom: 7 },
+  overviewStatLabel: { color: '#10243E', fontSize: 12, fontWeight: '800', textAlign: 'center', minHeight: 32 },
+  overviewStatHint: { color: '#526176', opacity: 1, fontSize: 10, textAlign: 'center', marginTop: 7 },
   overviewDetailItem: { borderTopWidth: 1, borderTopColor: '#E4E8EF', paddingTop: 13, marginTop: 10 },
   overviewLoadItem: { backgroundColor: '#F3F6FA', borderRadius: 8, padding: 10, marginTop: 8 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 12 },

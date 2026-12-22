@@ -8,7 +8,8 @@ import {View,
   RefreshControl,
   Alert,
   Modal,
-  TextInput} from 'react-native';
+  TextInput,
+  Share} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
@@ -122,6 +123,7 @@ export default function CarrierScreen() {
   const [rejectionReason, setRejectionReason] = useState('');
   const [showVehicleMap, setShowVehicleMap] = useState(false);
   const [liveLocations, setLiveLocations] = useState<LiveVehicleLocation[]>([]);
+  const [selectedMapVehicleId, setSelectedMapVehicleId] = useState('');
   const [gpsLoading, setGpsLoading] = useState(false);
   const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicle[]>([]);
   const [vehicleLoyalty, setVehicleLoyalty] = useState<VehicleLoyalty[]>([]);
@@ -676,7 +678,18 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const locations = ${JSON.stringify(liveLocations)};
-const map = L.map('map').setView([39, 35], 5);
+const map = L.map('map', {
+  zoomAnimation: true,
+  fadeAnimation: true,
+  markerZoomAnimation: true,
+  inertia: true,
+  inertiaDeceleration: 3000,
+  inertiaMaxSpeed: 1500,
+  easeLinearity: 0.2,
+  zoomSnap: 0.5,
+  zoomDelta: 0.5,
+  bounceAtZoomLimits: false
+}).setView([39, 35], 5);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '© OpenStreetMap'
 }).addTo(map);
@@ -692,7 +705,13 @@ locations.forEach(item => {
   const time = document.createElement('div');
   time.textContent = new Date(item.recorded_at).toLocaleString();
   popup.append(plate, driver, time);
-  L.marker(point).addTo(map).bindPopup(popup);
+  const marker = L.marker(point).addTo(map).bindPopup(popup);
+  marker.on('click', () => {
+    window.ReactNativeWebView?.postMessage(JSON.stringify({
+      type: 'selectVehicle',
+      vehicleId: item.vehicle_id
+    }));
+  });
 });
 if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
 </script>
@@ -783,8 +802,41 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
           style={{ height: 340, marginTop: 10, borderRadius: 10 }}
           javaScriptEnabled
           domStorageEnabled
+          scrollEnabled={false}
+          bounces={false}
+          overScrollMode="never"
+          androidLayerType="hardware"
+          onMessage={(event) => {
+            try {
+              const message = JSON.parse(event.nativeEvent.data);
+              if (message.type === 'selectVehicle' &&
+                  liveLocations.some(item => item.vehicle_id === message.vehicleId)) {
+                setSelectedMapVehicleId(message.vehicleId);
+              }
+            } catch {
+              // Geçersiz WebView mesajı yok sayılır.
+            }
+          }}
         />
       )}
+      {(() => {
+        const selected = liveLocations.find(item => item.vehicle_id === selectedMapVehicleId);
+        if (selected === undefined) return null;
+        const mapUrl = 'https://www.google.com/maps/search/?api=1&query=' + Number(selected.latitude) + ',' + Number(selected.longitude);
+        return (
+          <View style={[s.offerCard, { marginTop: 12 }]}>
+            <Text style={s.sectionTitle}>{selected.plate_number}</Text>
+            <Text style={s.detail}>Sürücü: {selected.driver_name}</Text>
+            <Text style={s.detail}>Son konum: {new Date(selected.recorded_at).toLocaleString()}</Text>
+            <Pressable style={s.acceptButton} onPress={() => Share.share({
+              title: 'Lunaris - ' + selected.plate_number,
+              message: ['Araç: ' + selected.plate_number, 'Sürücü: ' + selected.driver_name, 'Son konum: ' + new Date(selected.recorded_at).toLocaleString(), 'Konum: ' + mapUrl].join(String.fromCharCode(10))
+            })}>
+              <Text style={s.buttonText}>KONUMU PAYLAŞ</Text>
+            </Pressable>
+          </View>
+        );
+      })()}
     </View>
   )}
 </View>}
@@ -1153,7 +1205,7 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                 </Text>
               )}
 
-              {!!offer.delivery_at && <Text style={s.detail}>Teslimat tarihi: {new Date(offer.delivery_at).toLocaleString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])}</Text>}
+              {!!offer.delivery_at && <Text style={s.detail}>Teslimat tarihi: {new Date(offer.delivery_at).toLocaleDateString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])}</Text>}
               {!!offer.response_deadline && (
                 <Text style={s.deadline}>
                   Son cevap: {new Date(offer.response_deadline).toLocaleString('tr-TR')}
@@ -1233,8 +1285,8 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                       marginTop: 6,
                       borderRadius: 8,
                       borderWidth: 1,
-                      borderColor: selectedLoadDrivers[offer.load_id] === driver.profile_id ? '#D9A441' : '#394150',
-                      backgroundColor: selectedLoadDrivers[offer.load_id] === driver.profile_id ? '#332B1D' : '#202833',
+                      borderColor: selectedLoadDrivers[offer.load_id] === driver.profile_id ? '#D9A441' : '#D9DEE7',
+                      backgroundColor: '#FFFFFF',
                     }}
                   >
                     <Text style={s.detail}>
@@ -1257,8 +1309,8 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                       marginTop: 6,
                       borderRadius: 8,
                       borderWidth: 1,
-                      borderColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#D9A441' : '#394150',
-                      backgroundColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#332B1D' : '#202833',
+                      borderColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#D9A441' : '#D9DEE7',
+                      backgroundColor: '#FFFFFF',
                     }}
                   >
                     <Text style={s.detail}>
@@ -1289,14 +1341,14 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                       !selectedLoadVehicles[offer.load_id] ||
                       availableDrivers.length === 0 ||
                       companyVehicles.length === 0
-                        ? '#555B63'
-                        : '#D9A441',
+                        ? '#E9EDF3'
+                        : '#FFFFFF',
                   }}
                 >
                   {assigningDriverId === offer.load_id ? (
-                    <ActivityIndicator color="#FFFFFF" />
+                    <ActivityIndicator color="#10243E" />
                   ) : (
-                    <Text style={{ color: '#111827', fontWeight: '800' }}>
+                    <Text style={{ color: '#10243E', fontWeight: '800' }}>
                       {t.assignDriverVehicleUpper}
                     </Text>
                   )}
@@ -1406,7 +1458,7 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                   <Text style={s.detailLabel}>{t.deliveryDateTitle}</Text>
                   <Text style={s.detail}>
                     {selectedHistoryLoad.delivery_at
-                      ? new Date(selectedHistoryLoad.delivery_at).toLocaleString('tr-TR')
+                      ? new Date(selectedHistoryLoad.delivery_at).toLocaleDateString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])
                       : t.unspecified}
                   </Text>
 

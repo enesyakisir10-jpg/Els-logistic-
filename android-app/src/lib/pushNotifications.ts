@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
@@ -21,12 +21,14 @@ function getProjectId(): string | undefined {
 }
 
 export async function registerPushNotifications(): Promise<string | null> {
+  let stage = 'Cihaz kontrolü';
   try {
     if (!Device.isDevice) {
       console.log('Push notifications require a physical device.');
       return null;
     }
 
+    stage = 'Android bildirim kanalı';
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
         name: 'Lunaris bildirimleri',
@@ -36,10 +38,12 @@ export async function registerPushNotifications(): Promise<string | null> {
       });
     }
 
+    stage = 'Bildirim izni kontrolü';
     const current = await Notifications.getPermissionsAsync();
     let status = current.status;
 
     if (status !== 'granted') {
+      stage = 'Bildirim izni isteme';
       const requested = await Notifications.requestPermissionsAsync();
       status = requested.status;
     }
@@ -49,16 +53,19 @@ export async function registerPushNotifications(): Promise<string | null> {
       return null;
     }
 
+    stage = 'Expo proje kimliği kontrolü';
     const projectId = getProjectId();
     if (!projectId) {
       throw new Error('Expo project ID is missing.');
     }
 
+    stage = 'Expo bildirim tokenı alma';
     const tokenResult = await Notifications.getExpoPushTokenAsync({
       projectId,
     });
 
     const token = tokenResult.data;
+    stage = 'Supabase token kaydı';
     const { error } = await supabase.rpc('register_my_push_token', {
       p_token: token,
       p_platform: Platform.OS === 'ios' ? 'ios' : 'android',
@@ -68,7 +75,9 @@ export async function registerPushNotifications(): Promise<string | null> {
 
     return token;
   } catch (error) {
-    console.warn('Push notification registration failed:', error);
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error('Lunaris push registration failed:', stage, detail);
+    Alert.alert('Bildirim kaydı başarısız', `Aşama: ${stage}\nHata: ${detail}`);
     return null;
   }
 }

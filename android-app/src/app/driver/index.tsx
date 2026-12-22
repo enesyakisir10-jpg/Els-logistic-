@@ -74,7 +74,7 @@ function getStatusNames(t: ReturnType<typeof useTranslations>): Record<string, s
   };
 }
 
-function formatDateTime(value: string | null, language: string): string {
+function formatDateTime(value: string | null, language: string, includeTime = true): string {
   if (!value) return language === 'tr' ? 'Belirtilmedi' :
     language === 'ro' ? 'Nespecificat' :
     language === 'bg' ? 'Не е посочено' :
@@ -86,7 +86,7 @@ function formatDateTime(value: string | null, language: string): string {
   };
   return new Intl.DateTimeFormat(locales[language] || 'en-GB', {
     day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    ...(includeTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' as const } : {}),
     timeZone: 'Europe/Istanbul',
   }).format(date);
 }
@@ -392,14 +392,60 @@ export default function DriverScreen() {
         },
       });
 
+      try {
+        const initialLocation = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        const { latitude, longitude, accuracy, speed, heading } = initialLocation.coords;
+        const { error: locationError } = await supabase.rpc(
+          'record_my_vehicle_location',
+          {
+            p_latitude: latitude,
+            p_longitude: longitude,
+            p_accuracy_m: accuracy,
+            p_speed_mps: speed,
+            p_heading_deg: heading,
+            p_recorded_at: new Date(initialLocation.timestamp).toISOString(),
+          }
+        );
+        if (locationError) {
+          console.warn('İlk GPS konumu kaydedilemedi:', locationError.message);
+        }
+      } catch (initialLocationError) {
+        console.warn('İlk GPS konumu alınamadı:', initialLocationError);
+      }
+
       await AsyncStorage.setItem('@lunaris/gps_tracking_mode', mode);
       setTrackingMode(mode);
       setTracking(true);
       if (mode === 'manual') Alert.alert(t.gpsStarted, t.gpsStartedInfo);
     } catch (e) {
-      if (consentEnabled) {
-        await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
+      try {
+        const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+        if (started) {
+          await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        }
+      } catch (cleanupError) {
+        console.warn('Başarısız GPS başlangıcında servis durdurulamadı:', cleanupError);
       }
+
+      if (consentEnabled) {
+        try {
+          const { error } = await supabase.rpc('set_my_gps_sharing', {
+            p_enabled: false,
+          });
+          if (error) throw error;
+        } catch (cleanupError) {
+          console.warn('GPS paylaşım izni kapatılamadı:', cleanupError);
+        }
+      }
+
+      try {
+        await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+      } catch (cleanupError) {
+        console.warn('GPS takip modu temizlenemedi:', cleanupError);
+      }
+
       Alert.alert(t.gpsError, e instanceof Error ? e.message : t.gpsStartFailed);
     } finally {
       setTrackingBusy(false);
@@ -463,15 +509,31 @@ export default function DriverScreen() {
     const stopAutomaticTracking = async () => {
       setTrackingBusy(true);
       try {
-        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
-        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
-        if (consentError) throw consentError;
-        await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+        if (started) {
+          await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        }
+
         setTracking(false);
         setTrackingMode(null);
+
+        try {
+          await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        } catch (storageError) {
+          console.warn('GPS takip modu temizlenemedi:', storageError);
+        }
+
+        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', {
+          p_enabled: false,
+        });
+        if (consentError) {
+          throw new Error('Cihazdaki GPS durduruldu ancak sunucu paylaşım izni kapatılamadı: ' + consentError.message);
+        }
+
         Alert.alert(t.tripEnded, t.noActiveTripGps);
       } catch (error) {
-        console.warn('GPS otomatik durdurulamadı:', error);
+        console.warn('GPS otomatik durdurma hatası:', error);
+        Alert.alert(t.gpsError, error instanceof Error ? error.message : t.gpsStartFailed);
       } finally {
         setTrackingBusy(false);
       }
@@ -487,12 +549,27 @@ export default function DriverScreen() {
       autoStartAttempted.current = true;
       setTrackingBusy(true);
       try {
-        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
-        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
-        if (consentError) throw consentError;
-        await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        const started = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+        if (started) {
+          await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        }
+
         setTracking(false);
         setTrackingMode(null);
+
+        try {
+          await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        } catch (storageError) {
+          console.warn('GPS takip modu temizlenemedi:', storageError);
+        }
+
+        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', {
+          p_enabled: false,
+        });
+        if (consentError) {
+          throw new Error('Cihazdaki GPS durduruldu ancak sunucu paylaşım izni kapatılamadı: ' + consentError.message);
+        }
+
         Alert.alert(t.gpsStopped, t.locationStopped);
       } catch (e) {
         Alert.alert(t.gpsError, e instanceof Error ? e.message : t.gpsStartFailed);
@@ -702,7 +779,7 @@ export default function DriverScreen() {
                 {t.pickupDate}: {formatDateTime(load.pickup_at, language)}
               </Text>
               <Text style={s.date}>
-                {t.deliveryDate}: {formatDateTime(load.delivery_at, language)}
+                {t.deliveryDate}: {formatDateTime(load.delivery_at, language, false)}
               </Text>
 
               <View style={s.evidenceSection}>
@@ -795,7 +872,7 @@ export default function DriverScreen() {
                   {load.pickup_address || t.notSpecified} → {load.delivery_address || t.notSpecified}
                 </Text>
                 <Text style={s.historyMeta}>
-                  {t.deliveryLabel}: {formatDateTime(load.delivery_at, language)}
+                  {t.deliveryLabel}: {formatDateTime(load.delivery_at, language, false)}
                 </Text>
                 <Text style={s.historyMeta}>{t.tapDetails}</Text>
               </Pressable>
@@ -847,7 +924,7 @@ export default function DriverScreen() {
                       {t.loadingLabel}: {formatDateTime(selectedHistoryLoad?.pickup_at ?? null, language)}
                     </Text>
                     <Text style={s.fieldValue}>
-                      {t.deliveryLabel}: {formatDateTime(selectedHistoryLoad?.delivery_at ?? null, language)}
+                      {t.deliveryLabel}: {formatDateTime(selectedHistoryLoad?.delivery_at ?? null, language, false)}
                     </Text>
 
                     <Text style={s.fieldLabel}>{t.documentsStatus}</Text>

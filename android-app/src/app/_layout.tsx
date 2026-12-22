@@ -17,6 +17,21 @@ export default function RootLayout() {
 
   useEffect(() => {
     let active = true;
+    let pushRegistrationStarted = false;
+
+    const registerPushOnce = () => {
+      if (pushRegistrationStarted) return;
+      pushRegistrationStarted = true;
+      registerPushOnce();
+    };
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (event === 'SIGNED_IN' && session?.user) {
+          registerPushOnce();
+        }
+      }
+    );
 
     const checkSession = async () => {
       try {
@@ -61,6 +76,7 @@ export default function RootLayout() {
 
     return () => {
       active = false;
+      authListener.subscription.unsubscribe();
     };
   }, []);
 
