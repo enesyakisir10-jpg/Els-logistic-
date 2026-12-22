@@ -16,6 +16,7 @@ import { useTranslations } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import LanguageSelector from '../../components/LanguageSelector';
 import * as Notifications from 'expo-notifications';
+import { WebView } from 'react-native-webview';
 
 type CompanyVehicle = {
   id: string;
@@ -26,6 +27,20 @@ type CompanyVehicle = {
   capacity_tons: number | null;
   registration_serial?: string | null;
   manufacture_year?: number | null;
+};
+
+type LiveVehicleLocation = {
+  vehicle_id: string;
+  plate_number: string;
+  driver_name: string;
+  company_name: string;
+  latitude: number;
+  longitude: number;
+  accuracy_m: number | null;
+  speed_mps: number | null;
+  heading_deg: number | null;
+  recorded_at: string;
+  load_id: string | null;
 };
 
 type VehicleLoyalty = {
@@ -105,6 +120,9 @@ export default function CarrierScreen() {
   const [submittingId, setSubmittingId] = useState('');
   const [rejectingOffer, setRejectingOffer] = useState<Offer | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [showVehicleMap, setShowVehicleMap] = useState(false);
+  const [liveLocations, setLiveLocations] = useState<LiveVehicleLocation[]>([]);
+  const [gpsLoading, setGpsLoading] = useState(false);
   const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicle[]>([]);
   const [vehicleLoyalty, setVehicleLoyalty] = useState<VehicleLoyalty[]>([]);
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
@@ -130,6 +148,24 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   const [vehicleSerial, setVehicleSerial] = useState('');
   const [vehicleYear, setVehicleYear] = useState('');
   const [vehicleCapacity, setVehicleCapacity] = useState('');
+
+  async function loadCompanyLiveLocations() {
+    setGpsLoading(true);
+    try {
+      const { data, error: fetchError } = await supabase.rpc(
+        'get_my_company_vehicle_locations'
+      );
+      if (fetchError) throw fetchError;
+      setLiveLocations((data ?? []) as LiveVehicleLocation[]);
+    } catch (e) {
+      Alert.alert(
+        t.gpsError,
+        e instanceof Error ? e.message : t.gpsStartFailed
+      );
+    } finally {
+      setGpsLoading(false);
+    }
+  }
 
   async function loadCompanyVehicles(companyId: string | null) {
     if (!companyId) return;
@@ -628,6 +664,41 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     await loadCompanyVehicles(profile.company_id);
   }
 
+  const carrierMapHtml = `<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>html,body,#map{height:100%;margin:0;padding:0}</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const locations = ${JSON.stringify(liveLocations)};
+const map = L.map('map').setView([39, 35], 5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap'
+}).addTo(map);
+const bounds = [];
+locations.forEach(item => {
+  const point = [item.latitude, item.longitude];
+  bounds.push(point);
+  const popup = document.createElement('div');
+  const plate = document.createElement('strong');
+  plate.textContent = item.plate_number || '';
+  const driver = document.createElement('div');
+  driver.textContent = item.driver_name || '';
+  const time = document.createElement('div');
+  time.textContent = new Date(item.recorded_at).toLocaleString();
+  popup.append(plate, driver, time);
+  L.marker(point).addTo(map).bindPopup(popup);
+});
+if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
+</script>
+</body>
+</html>`;
+
   if (checking) {
     return (
       <View style={s.center}>
@@ -675,6 +746,48 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
             <Text style={s.summaryLabel}>{t.acceptedSummary}</Text>
           </View>
         </View>
+
+{<View style={s.offerCard}>
+  <Pressable
+    style={s.acceptButton}
+    onPress={() => {
+      const opening = !showVehicleMap;
+      setShowVehicleMap(opening);
+      if (opening) void loadCompanyLiveLocations();
+    }}
+  >
+    <Text style={s.buttonText}>
+      {showVehicleMap ? t.close : t.trackMyVehicles}
+    </Text>
+  </Pressable>
+
+  {showVehicleMap && (
+    <View style={{ marginTop: 14 }}>
+      <View style={s.sectionHeader}>
+        <Text style={s.sectionTitle}>{t.vehicleMapTitle}</Text>
+        <Pressable onPress={() => void loadCompanyLiveLocations()}>
+          <Text style={s.refreshText}>{t.refreshLocations}</Text>
+        </Pressable>
+      </View>
+      <Text style={s.detail}>
+        {t.vehicleLocationCount}: {liveLocations.length}
+      </Text>
+      {gpsLoading ? (
+        <ActivityIndicator color="#D9A441" style={{ margin: 20 }} />
+      ) : liveLocations.length === 0 ? (
+        <Text style={s.detail}>{t.noVehicleLocations}</Text>
+      ) : (
+        <WebView
+          originWhitelist={['*']}
+          source={{ html: carrierMapHtml }}
+          style={{ height: 340, marginTop: 10, borderRadius: 10 }}
+          javaScriptEnabled
+          domStorageEnabled
+        />
+      )}
+    </View>
+  )}
+</View>}
 
 <View style={s.offerCard}>
   <View style={s.sectionHeader}>

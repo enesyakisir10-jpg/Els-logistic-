@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {View, Text, StyleSheet, ActivityIndicator, Modal,
   ScrollView, Pressable, RefreshControl, TextInput, Alert} from 'react-native';
 import { useRouter } from 'expo-router';
@@ -124,6 +125,8 @@ export default function DriverScreen() {
   const [uploading, setUploading] = useState(false);
   const [tracking, setTracking] = useState(false);
   const [trackingBusy, setTrackingBusy] = useState(false);
+  const [trackingMode, setTrackingMode] = useState<'manual' | 'auto' | null>(null);
+  const [trackingModeLoaded, setTrackingModeLoaded] = useState(false);
 
   const fetchLoads = useCallback(async () => {
     setError('');
@@ -337,48 +340,17 @@ export default function DriverScreen() {
     ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status)
   );
 
-  useEffect(() => {
-    let mounted = true;
-    Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME)
-      .then(value => {
-        if (mounted) setTracking(value);
-      })
-      .catch(() => {
-        if (mounted) setTracking(false);
-      });
-    return () => { mounted = false; };
-  }, []);
+  const autoStartAttempted = useRef(false);
 
-  useEffect(() => {
-    if (!loadsLoaded || activeLoad || !tracking || trackingBusy) return;
-
-    Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME)
-      .then(() => {
-        setTracking(false);
-        Alert.alert(
-          t.tripEnded,
-          t.noActiveTripGps
-        );
-      })
-      .catch(error => {
-        console.warn('GPS otomatik durdurulamadı:', error);
-      });
-  }, [loadsLoaded, activeLoad, tracking, trackingBusy]);
-
-  const toggleLocationTracking = async () => {
+  const startLocationTracking = useCallback(async (mode: 'manual' | 'auto') => {
     if (trackingBusy) return;
-
     setTrackingBusy(true);
-    try {
-      if (tracking) {
-        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
-        setTracking(false);
-        Alert.alert(t.gpsStopped, t.locationStopped);
-        return;
-      }
+    let consentEnabled = false;
 
-      if (!activeLoad) {
-        Alert.alert(t.noActiveTrip, t.gpsRequiresTrip);
+    try {
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!servicesEnabled) {
+        Alert.alert(t.locationServicesDisabled, t.enableLocationServices);
         return;
       }
 
@@ -386,10 +358,7 @@ export default function DriverScreen() {
       if (!notificationPermission.granted) {
         const requested = await Notifications.requestPermissionsAsync();
         if (!requested.granted) {
-          Alert.alert(
-            t.notificationPermission,
-            t.notificationPermissionInfo
-          );
+          Alert.alert(t.notificationPermission, t.notificationPermissionInfo);
           return;
         }
       }
@@ -402,12 +371,15 @@ export default function DriverScreen() {
 
       const background = await Location.requestBackgroundPermissionsAsync();
       if (background.status !== 'granted') {
-        Alert.alert(
-          t.backgroundPermission,
-          t.backgroundPermissionInfo
-        );
+        Alert.alert(t.backgroundPermission, t.backgroundPermissionInfo);
         return;
       }
+
+      const { error: consentError } = await supabase.rpc('set_my_gps_sharing', {
+        p_enabled: true,
+      });
+      if (consentError) throw consentError;
+      consentEnabled = true;
 
       await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
         accuracy: Location.Accuracy.Balanced,
@@ -420,13 +392,117 @@ export default function DriverScreen() {
         },
       });
 
+      await AsyncStorage.setItem('@lunaris/gps_tracking_mode', mode);
+      setTrackingMode(mode);
       setTracking(true);
-      Alert.alert(t.gpsStarted, t.gpsStartedInfo);
+      if (mode === 'manual') Alert.alert(t.gpsStarted, t.gpsStartedInfo);
     } catch (e) {
+      if (consentEnabled) {
+        await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
+      }
       Alert.alert(t.gpsError, e instanceof Error ? e.message : t.gpsStartFailed);
     } finally {
       setTrackingBusy(false);
     }
+  }, [trackingBusy, t]);
+  useEffect(() => {
+    let mounted = true;
+
+    const restoreTracking = async () => {
+      try {
+        const [started, savedMode] = await Promise.all([
+          Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME),
+          AsyncStorage.getItem('@lunaris/gps_tracking_mode'),
+        ]);
+
+        if (!mounted) return;
+        setTracking(started);
+
+        if (started) {
+          setTrackingMode(savedMode === 'auto' ? 'auto' : 'manual');
+        } else {
+          setTrackingMode(null);
+          await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        }
+      } catch {
+        if (mounted) {
+          setTracking(false);
+          setTrackingMode(null);
+        }
+      } finally {
+        if (mounted) setTrackingModeLoaded(true);
+      }
+    };
+
+    void restoreTracking();
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!loadsLoaded || !trackingModeLoaded) return;
+
+    if (!activeLoad) {
+      autoStartAttempted.current = false;
+      return;
+    }
+
+    if (tracking) {
+      if (trackingMode === 'manual') autoStartAttempted.current = true;
+      return;
+    }
+
+    if (trackingBusy || autoStartAttempted.current) return;
+
+    autoStartAttempted.current = true;
+    void startLocationTracking('auto');
+  }, [loadsLoaded, trackingModeLoaded, activeLoad, tracking, trackingMode, trackingBusy, startLocationTracking]);
+
+  useEffect(() => {
+    if (!loadsLoaded || !trackingModeLoaded || activeLoad || !tracking || trackingMode !== 'auto' || trackingBusy) return;
+
+    const stopAutomaticTracking = async () => {
+      setTrackingBusy(true);
+      try {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
+        if (consentError) throw consentError;
+        await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        setTracking(false);
+        setTrackingMode(null);
+        Alert.alert(t.tripEnded, t.noActiveTripGps);
+      } catch (error) {
+        console.warn('GPS otomatik durdurulamadı:', error);
+      } finally {
+        setTrackingBusy(false);
+      }
+    };
+
+    void stopAutomaticTracking();
+  }, [loadsLoaded, trackingModeLoaded, activeLoad, tracking, trackingMode, trackingBusy, t]);
+
+  const toggleLocationTracking = async () => {
+    if (trackingBusy) return;
+
+    if (tracking) {
+      autoStartAttempted.current = true;
+      setTrackingBusy(true);
+      try {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+        const { error: consentError } = await supabase.rpc('set_my_gps_sharing', { p_enabled: false });
+        if (consentError) throw consentError;
+        await AsyncStorage.removeItem('@lunaris/gps_tracking_mode');
+        setTracking(false);
+        setTrackingMode(null);
+        Alert.alert(t.gpsStopped, t.locationStopped);
+      } catch (e) {
+        Alert.alert(t.gpsError, e instanceof Error ? e.message : t.gpsStartFailed);
+      } finally {
+        setTrackingBusy(false);
+      }
+      return;
+    }
+
+    await startLocationTracking('manual');
   };
 
   if (checking) {
@@ -506,17 +582,17 @@ export default function DriverScreen() {
             {t.gpsDescription}
           </Text>
           <Pressable
-            disabled={trackingBusy || (!activeLoad && !tracking)}
+            disabled={trackingBusy || !trackingModeLoaded}
             onPress={toggleLocationTracking}
             style={{
-              backgroundColor: tracking ? '#A83232' : activeLoad ? '#D9A441' : '#AEB7C2',
+              backgroundColor: tracking ? '#A83232' : '#D9A441',
               padding: 14,
               borderRadius: 10,
               alignItems: 'center',
             }}
           >
             <Text style={{ color: tracking ? '#FFFFFF' : '#172B4D', fontWeight: '800' }}>
-              {trackingBusy ? t.gpsWorking : tracking ? t.gpsStop : activeLoad ? t.gpsStart : t.gpsWaiting}
+              {trackingBusy ? t.gpsWorking : tracking ? t.gpsStop : t.gpsStart}
             </Text>
           </Pressable>
           <Text style={{ color: tracking ? '#18804A' : '#667085', fontSize: 12, marginTop: 9, textAlign: 'center' }}>
