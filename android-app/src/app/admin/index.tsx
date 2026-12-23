@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { getUserProfile } from '../../auth/getProfile';
 import { WebView } from 'react-native-webview';
+import TutorialGuide from '../../components/TutorialGuide';
 
 function parseAdminDateInput(value: string, withTime: boolean): Date | null {
   const pattern = withTime
@@ -78,6 +79,7 @@ type AdminVehicle = {
   company_name: string;
   assigned_driver: string;
   has_active_load: boolean;
+  completed_load_count: number;
 };
 
 type AdminCompany = {
@@ -706,8 +708,7 @@ export default function AdminScreen() {
       ).order('created_at', { ascending: false }),
       supabase.from('carrier_companies').select('id, company_name'),
       supabase.from('profiles').select('id, full_name'),
-      supabase.from('loads').select('vehicle_id, status').not('vehicle_id', 'is', null)
-        .in('status', ['assigned', 'accepted', 'loading', 'in_transit']),
+      supabase.from('loads').select('vehicle_id, status').not('vehicle_id', 'is', null),
     ]);
 
     if (vehicleResult.error || companyResult.error || profileResult.error || loadResult.error) {
@@ -726,8 +727,21 @@ export default function AdminScreen() {
       (profileResult.data || []).map(item => [item.id, item.full_name])
     );
     const vehiclesWithActiveLoads = new Set(
-      (loadResult.data || []).map(load => load.vehicle_id)
+      (loadResult.data || [])
+        .filter(load => ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status))
+        .map(load => load.vehicle_id)
     );
+    const completedLoadsByVehicle = new Map<string, number>();
+    (loadResult.data || [])
+      .filter(load => ['delivered', 'completed'].includes(load.status))
+      .forEach(load => {
+        if (load.vehicle_id) {
+          completedLoadsByVehicle.set(
+            load.vehicle_id,
+            (completedLoadsByVehicle.get(load.vehicle_id) || 0) + 1
+          );
+        }
+      });
 
     setVehicles((vehicleResult.data || []).map(item => ({
       ...item,
@@ -736,6 +750,7 @@ export default function AdminScreen() {
         ? profiles.get(item.assigned_driver_id) || 'Sürücü bulunamadı'
         : 'Atanmamış',
       has_active_load: vehiclesWithActiveLoads.has(item.id),
+      completed_load_count: completedLoadsByVehicle.get(item.id) || 0,
     })));
 
     setLoading(false);
@@ -979,6 +994,7 @@ export default function AdminScreen() {
         <Text style={s.brand}>LUNARIS GROUP</Text>
         <Text style={s.headerTitle}>YÖNETİCİ PANELİ</Text>
         <Text style={s.headerSub}>ELS LOGISTICS OPERASYON YÖNETİMİ</Text>
+        <TutorialGuide role="admin" />
       </View>
 
       <ScrollView
@@ -1247,6 +1263,31 @@ export default function AdminScreen() {
                   <Text style={s.status}>
                     Durum: {vehicle.has_active_load ? 'Taşımada' : 'Müsait'}
                   </Text>
+
+                  <Text style={s.sectionTitle}>Araç ilerlemesi</Text>
+                  <Text style={s.detail}>
+                    Tamamlanan taşıma: {vehicle.completed_load_count}
+                  </Text>
+
+                  <Text style={s.progressLabel}>
+                    Kademe bakım hakkı: {Math.min(vehicle.completed_load_count, 10)}/10
+                    {vehicle.completed_load_count >= 10 ? ' • Hak kazanıldı' : ''}
+                  </Text>
+                  <View style={s.progressTrack}>
+                    <View style={[s.progressFill, {
+                      width: `${Math.min(vehicle.completed_load_count / 10, 1) * 100}%`,
+                    }]} />
+                  </View>
+
+                  <Text style={s.progressLabel}>
+                    Sadakat programı: {Math.min(vehicle.completed_load_count, 20)}/20
+                    {vehicle.completed_load_count >= 20 ? ' • Hak kazanıldı' : ''}
+                  </Text>
+                  <View style={s.progressTrack}>
+                    <View style={[s.progressFill, {
+                      width: `${Math.min(vehicle.completed_load_count / 20, 1) * 100}%`,
+                    }]} />
+                  </View>
                 </View>
               ))
             )}
@@ -1752,6 +1793,9 @@ const s = StyleSheet.create({
   },
   description: { color: '#68768A', fontSize: 14, lineHeight: 21 },
   detail: { color: '#526176', fontSize: 13, marginBottom: 7 },
+  progressLabel: { color: '#10243E', fontSize: 12, fontWeight: '700', marginTop: 9, marginBottom: 6 },
+  progressTrack: { height: 9, backgroundColor: '#E7EBF1', borderRadius: 6, overflow: 'hidden', marginBottom: 8 },
+  progressFill: { height: '100%', backgroundColor: '#D9A441', borderRadius: 6 },
   status: { color: '#B17D20', fontSize: 13, fontWeight: '800', marginTop: 5, marginBottom: 10 },
   summary: { backgroundColor: '#FFFFFF', padding: 18, borderRadius: 12, marginBottom: 15 },
   summaryNumber: { color: '#10243E', fontSize: 30, fontWeight: '900' },

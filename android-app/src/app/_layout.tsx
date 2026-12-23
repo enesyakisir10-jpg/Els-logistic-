@@ -22,7 +22,7 @@ export default function RootLayout() {
     const registerPushOnce = () => {
       if (pushRegistrationStarted) return;
       pushRegistrationStarted = true;
-      registerPushOnce();
+      void registerPushNotifications();
     };
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
@@ -39,7 +39,11 @@ export default function RootLayout() {
 
         if (!active) return;
 
-        if (segments[0] === 'carrier-register' || segments[0] === 'driver-register') {
+        if (
+          segments[0] === 'carrier-register' ||
+          segments[0] === 'driver-register' ||
+          segments[0] === 'reset-password'
+        ) {
           return;
         }
 

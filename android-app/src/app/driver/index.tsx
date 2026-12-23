@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {View, Text, StyleSheet, ActivityIndicator, Modal,
+import {View, Text, Image, StyleSheet, ActivityIndicator, Modal,
   ScrollView, Pressable, RefreshControl, TextInput, Alert} from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
@@ -8,6 +8,7 @@ import { getUserProfile } from '../../auth/getProfile';
 import { useTranslations } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import LanguageSelector from '../../components/LanguageSelector';
+import TutorialGuide from '../../components/TutorialGuide';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -589,10 +590,18 @@ export default function DriverScreen() {
   return (
     <View style={s.container}>
       <View style={s.header}>
-        <Text style={s.brand}>LUNARIS GROUP</Text>
+        <View style={s.brandRow}>
+          <Text style={s.brand}>LUNARIS GROUP</Text>
+          <Image
+            source={require('../../../assets/images/lunaris-logo.png')}
+            style={s.brandLogo}
+            resizeMode="contain"
+          />
+        </View>
         <Text style={s.heading}>{t.driverPanel}</Text>
         <Text style={s.subheading}>{t.driverSubtitle}</Text>
         <LanguageSelector />
+        <TutorialGuide role="driver" />
       </View>
 
       <ScrollView
@@ -960,12 +969,14 @@ export default function DriverScreen() {
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F3F6FA' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3F6FA' },
-  header: { backgroundColor: '#10243E', paddingTop: 58, paddingBottom: 24, paddingHorizontal: 22 },
-  brand: { color: '#D9A441', fontSize: 23, fontWeight: '900', letterSpacing: 1 },
-  heading: { color: '#FFFFFF', fontSize: 19, fontWeight: '800', marginTop: 14 },
-  subheading: { color: '#C5CFDB', fontSize: 13, marginTop: 5 },
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  header: { backgroundColor: '#FFFFFF', paddingTop: 58, paddingBottom: 20, paddingHorizontal: 22, borderBottomWidth: 1, borderBottomColor: '#E8EDF2' },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandLogo: { width: 34, height: 34 },
+  brand: { color: '#10243E', fontSize: 22, fontWeight: '900', letterSpacing: 0.7 },
+  heading: { color: '#10243E', fontSize: 19, fontWeight: '800', marginTop: 14 },
+  subheading: { color: '#68768A', fontSize: 13, marginTop: 5 },
   content: { padding: 16, paddingBottom: 40 },
   profileCard: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 18, marginBottom: 16, borderWidth: 1, borderColor: '#E3E8EF' },
   profileTitle: { color: '#9A6A12', fontSize: 11, fontWeight: '900', letterSpacing: 0.7, marginBottom: 8 },
@@ -1038,16 +1049,16 @@ const s = StyleSheet.create({
   evidenceSection: { marginTop: 20, paddingTop: 15, borderTopWidth: 1, borderTopColor: '#E3E8EF' },
   evidenceTitle: { color: '#10243E', fontSize: 13, fontWeight: '900', marginBottom: 10 },
   evidenceSubtitle: { color: '#9A6A12', fontSize: 11, fontWeight: '900', marginTop: 10, marginBottom: 7 },
-  uploadButton: { backgroundColor: '#10243E', padding: 12, borderRadius: 9, alignItems: 'center', marginBottom: 8 },
-  uploadButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  uploadButton: { backgroundColor: '#EAF0F6', padding: 12, borderRadius: 9, alignItems: 'center', marginBottom: 8, borderWidth: 1, borderColor: '#DCE4ED' },
+  uploadButtonText: { color: '#10243E', fontSize: 11, fontWeight: '800', textAlign: 'center' },
   evidenceStatus: { color: '#526174', fontSize: 12, marginTop: 7, lineHeight: 18 },
   uploadingText: { color: '#9A6A12', fontSize: 12, fontWeight: '800', marginTop: 8 },
   errorBox: { backgroundColor: '#FFF0F0', borderRadius: 12, padding: 16 },
   errorText: { color: '#A12B2B', fontSize: 13 },
-  retryButton: { marginTop: 12, padding: 10, backgroundColor: '#10243E', borderRadius: 8, alignItems: 'center' },
-  retryText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12 },
-  refreshButton: { backgroundColor: '#10243E', padding: 15, borderRadius: 10, alignItems: 'center', marginTop: 8 },
-  refreshText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  retryButton: { marginTop: 12, padding: 10, backgroundColor: '#EAF0F6', borderRadius: 8, alignItems: 'center' },
+  retryText: { color: '#10243E', fontWeight: '800', fontSize: 12 },
+  refreshButton: { backgroundColor: '#EAF0F6', padding: 15, borderRadius: 10, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: '#DCE4ED' },
+  refreshText: { color: '#10243E', fontSize: 13, fontWeight: '900' },
 
   loadTabs: {
     flexDirection: 'row',
@@ -1063,14 +1074,14 @@ const s = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
   },
-  loadTabActive: { backgroundColor: '#10243E' },
+  loadTabActive: { backgroundColor: '#DCE6F0' },
   loadTabText: {
     color: '#526176',
     fontSize: 11,
     fontWeight: '800',
     textAlign: 'center',
   },
-  loadTabTextActive: { color: '#FFFFFF' },
+  loadTabTextActive: { color: '#10243E' },
   historyRow: {
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
@@ -1131,7 +1142,7 @@ const s = StyleSheet.create({
     marginBottom: 12,
   },
   historyCloseButton: {
-    backgroundColor: '#10243E',
+    backgroundColor: '#EAF0F6',
     padding: 14,
     borderRadius: 9,
     alignItems: 'center',

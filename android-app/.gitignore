@@ -46,3 +46,6 @@ example
 .env
 .env.*
 !.env.example
+
+# Firebase Admin SDK private key - NEVER COMMIT
+/lunaris-group-firebase-adminsdk-fbsvc-af2a1471f7.json

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1002299306583",
+    "project_id": "lunaris-group",
+    "storage_bucket": "lunaris-group.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1002299306583:android:b12601e7dfb500167be912",
+        "android_client_info": {
+          "package_name": "com.lunarisgrouplogistics"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCLy1OO0NlnrfXex88f5BK6quiTWoa8uOo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

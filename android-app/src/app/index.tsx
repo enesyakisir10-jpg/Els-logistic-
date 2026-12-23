@@ -30,6 +30,31 @@ export default function LoginScreen() {
   const router = useRouter();
 
 
+  const handleForgotPassword = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail) {
+      Alert.alert(t.passwordReset, t.resetEmailRequired);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        normalizedEmail,
+        { redirectTo: 'androidapp://reset-password' }
+      );
+
+      if (error) throw error;
+
+      Alert.alert(t.passwordReset, t.resetEmailSent);
+    } catch {
+      Alert.alert(t.passwordReset, t.resetEmailFailed);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleLogin = async () => {
     if (!email.trim() || !password) {
       Alert.alert(t.missingInfo, t.enterCredentials);
@@ -206,11 +231,12 @@ export default function LoginScreen() {
 
             <TouchableOpacity
               style={styles.forgotButton}
-              onPress={() =>
-                Alert.alert(t.passwordReset, t.passwordResetInfo)
-              }
+              onPress={handleForgotPassword}
+              disabled={loading}
             >
-              <Text style={styles.forgotText}>{t.forgotPassword}</Text>
+              <Text style={styles.forgotText}>
+                {loading ? t.sendingResetEmail : t.forgotPassword}
+              </Text>
             </TouchableOpacity>
           </View>
 

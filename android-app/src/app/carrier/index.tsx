@@ -16,6 +16,7 @@ import { getUserProfile } from '../../auth/getProfile';
 import { useTranslations } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import LanguageSelector from '../../components/LanguageSelector';
+import TutorialGuide from '../../components/TutorialGuide';
 import * as Notifications from 'expo-notifications';
 import { WebView } from 'react-native-webview';
 
@@ -113,12 +114,19 @@ export default function CarrierScreen() {
   const [loading, setLoading] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [completedLoads, setCompletedLoads] = useState<CompletedCarrierLoad[]>([]);
-  const [loadTab, setLoadTab] = useState<'active' | 'history'>('active');
+  const [loadTab, setLoadTab] = useState<'active' | 'expired' | 'history'>('active');
   const [selectedHistoryLoad, setSelectedHistoryLoad] = useState<CompletedCarrierLoad | null>(null);
+  const [selectedExpiredOffer, setSelectedExpiredOffer] = useState<Offer | null>(null);
+  const [showPendingOffers, setShowPendingOffers] = useState(false);
+  const [showAcceptedOffers, setShowAcceptedOffers] = useState(false);
+  const [expandedAcceptedLoadId, setExpandedAcceptedLoadId] = useState<string | null>(null);
+  const [expandedDriverId, setExpandedDriverId] = useState<string | null>(null);
+  const [driverPanelTab, setDriverPanelTab] = useState<'drivers' | 'invite'>('drivers');
   const [highlightedLoadId, setHighlightedLoadId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submittingId, setSubmittingId] = useState('');
+  const [removingExpiredOfferId, setRemovingExpiredOfferId] = useState('');
   const [rejectingOffer, setRejectingOffer] = useState<Offer | null>(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [showVehicleMap, setShowVehicleMap] = useState(false);
@@ -128,6 +136,8 @@ export default function CarrierScreen() {
   const [companyVehicles, setCompanyVehicles] = useState<CompanyVehicle[]>([]);
   const [vehicleLoyalty, setVehicleLoyalty] = useState<VehicleLoyalty[]>([]);
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
+  const [showLoyaltyDetails, setShowLoyaltyDetails] = useState(false);
+  const [selectedMaintenanceVehicleId, setSelectedMaintenanceVehicleId] = useState<string | null>(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [companyDrivers, setCompanyDrivers] = useState<CompanyDriver[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
@@ -429,6 +439,50 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setSubmittingId('');
   }
 
+  async function removeExpiredOffer(offer: Offer) {
+    setRemovingExpiredOfferId(offer.load_id);
+    setError('');
+    setNotice('');
+
+    try {
+      const { error: rpcError } = await supabase.rpc(
+        'remove_expired_carrier_offer',
+        { p_load_id: offer.load_id }
+      );
+
+      if (rpcError) {
+        setError(t.expiredOfferRemoveFailed + ': ' + rpcError.message);
+        return;
+      }
+
+      setNotice(`${offer.load_number} ${t.expiredOfferRemoved}`);
+      setSelectedExpiredOffer(null);
+      await loadOffers();
+    } catch (e) {
+      setError(
+        t.expiredOfferRemoveFailed + ': ' +
+        (e instanceof Error ? e.message : String(e))
+      );
+    } finally {
+      setRemovingExpiredOfferId('');
+    }
+  }
+
+  function confirmRemoveExpiredOffer(offer: Offer) {
+    Alert.alert(
+      t.removeExpiredOfferTitle,
+      `${offer.load_number} - ${t.removeExpiredOfferQuestion}`,
+      [
+        { text: t.giveUp, style: 'cancel' },
+        {
+          text: t.removeExpiredOffer,
+          style: 'destructive',
+          onPress: () => void removeExpiredOffer(offer),
+        },
+      ]
+    );
+  }
+
   function confirmAccept(offer: Offer) {
     Alert.alert(
       t.acceptOfferTitle,
@@ -726,8 +780,15 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
     );
   }
 
+  const isOfferExpired = (offer: Offer) =>
+    offer.offer_status === 'pending' &&
+    !!offer.response_deadline &&
+    new Date(offer.response_deadline).getTime() <= Date.now();
+
+  const expiredOffers = offers.filter(isOfferExpired);
+
   const pendingOffers = offers.filter(
-    item => item.offer_status === 'pending'
+    item => item.offer_status === 'pending' && !isOfferExpired(item)
   );
 
   const acceptedOffers = offers.filter(
@@ -741,6 +802,7 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         <Text style={s.headerTitle}>{t.carrierPanel}</Text>
         <Text style={s.headerSub}>{t.systemSubtitle}</Text>
         <LanguageSelector />
+        <TutorialGuide role="carrier" />
       </View>
 
       <ScrollView
@@ -755,15 +817,29 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         }
       >
         <View style={s.summaryRow}>
-          <View style={s.summaryCard}>
+          <Pressable
+            style={[s.summaryCard, showPendingOffers && s.summaryCardActive]}
+            onPress={() => {
+              setShowPendingOffers(value => !value);
+              setShowAcceptedOffers(false);
+            }}
+          >
             <Text style={s.summaryNumber}>{pendingOffers.length}</Text>
             <Text style={s.summaryLabel}>{t.pendingOffers}</Text>
-          </View>
+            <Text style={s.summaryToggle}>{showPendingOffers ? '▲' : '▼'}</Text>
+          </Pressable>
 
-          <View style={s.summaryCard}>
+          <Pressable
+            style={[s.summaryCard, showAcceptedOffers && s.summaryCardActive]}
+            onPress={() => {
+              setShowAcceptedOffers(value => !value);
+              setShowPendingOffers(false);
+            }}
+          >
             <Text style={s.summaryNumber}>{acceptedOffers.length}</Text>
             <Text style={s.summaryLabel}>{t.acceptedSummary}</Text>
-          </View>
+            <Text style={s.summaryToggle}>{showAcceptedOffers ? '▲' : '▼'}</Text>
+          </Pressable>
         </View>
 
 {<View style={s.offerCard}>
@@ -876,6 +952,43 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
     </View>
   )}
 
+  {companyVehicles.length > 0 && (
+    <Pressable
+      style={s.loyaltyBox}
+      disabled={loyaltyLoading}
+      onPress={() => setShowLoyaltyDetails(true)}
+    >
+      <View style={s.sectionHeader}>
+        <Text style={s.loyaltyTitle}>{t.loyaltyProgram}</Text>
+        <Text style={s.refreshText}>DETAYLAR ›</Text>
+      </View>
+      {loyaltyLoading ? (
+        <ActivityIndicator color="#D9A441" />
+      ) : (() => {
+        const totalCompleted = companyVehicles.reduce((sum, vehicle) => {
+          const item = vehicleLoyalty.find(row => row.vehicle_id === vehicle.id);
+          return sum + (item?.completed_load_count ?? 0);
+        }, 0);
+        const totalTarget = companyVehicles.length * 20;
+        const progress = totalTarget > 0
+          ? Math.min(100, (totalCompleted / totalTarget) * 100)
+          : 0;
+
+        return (
+          <>
+            <Text style={s.loyaltyCount}>
+              {totalCompleted} / {totalTarget} {t.completedLoadCount}
+            </Text>
+            <View style={s.loyaltyTrack}>
+              <View style={[s.loyaltyProgress, { width: `${progress}%` }]} />
+            </View>
+            <Text style={s.loyaltyInfo}>Araçların ayrı ayrı ilerlemesini görmek için dokun.</Text>
+          </>
+        );
+      })()}
+    </Pressable>
+  )}
+
   {companyVehicles.length === 0 ? (
     <Text style={s.emptyText}>{t.noActiveVehicles}</Text>
   ) : (
@@ -885,44 +998,6 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         <Text style={s.detail}>{vehicle.brand || ''} {vehicle.model || ''}</Text>
         <Text style={s.detail}>{t.capacity}: {vehicle.capacity_tons ?? '-'} ton</Text>
         {!!vehicle.trailer_plate && <Text style={s.detail}>{t.trailer}: {vehicle.trailer_plate}</Text>}
-
-        {loyaltyLoading ? (
-          <ActivityIndicator color="#D9A441" />
-        ) : (() => {
-          const loyalty = vehicleLoyalty.find(
-            item => item.vehicle_id === vehicle.id
-          );
-
-          if (!loyalty) {
-            return <Text style={s.loyaltyInfo}>{t.loyaltyInfoMissing}</Text>;
-          }
-
-          return (
-            <View style={s.loyaltyBox}>
-              <Text style={s.loyaltyTitle}>{t.loyaltyProgram}</Text>
-              <Text style={s.loyaltyCount}>
-                {loyalty.completed_load_count} / 20 {t.completedLoadCount}
-              </Text>
-              <View style={s.loyaltyTrack}>
-                <View
-                  style={[
-                    s.loyaltyProgress,
-                    { width: `${loyalty.progress_count * 5}%` },
-                  ]}
-                />
-              </View>
-              {loyalty.is_eligible ? (
-                <Text style={s.loyaltySuccess}>
-                  {t.loyaltyCongratsText}
-                </Text>
-              ) : (
-                <Text style={s.loyaltyInfo}>
-                  {t.loyaltyRemainingText} {20 - loyalty.completed_load_count} {t.loadsRemaining}
-                </Text>
-              )}
-            </View>
-          );
-        })()}
 
         <Pressable
           style={s.vehicleOption}
@@ -942,6 +1017,26 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
   )}
 </View>
 
+<View style={s.loadTabs}>
+  <Pressable
+    style={[s.loadTab, driverPanelTab === 'drivers' && s.loadTabActive]}
+    onPress={() => setDriverPanelTab('drivers')}
+  >
+    <Text style={[s.loadTabText, driverPanelTab === 'drivers' && s.loadTabTextActive]}>
+      {t.myDrivers}
+    </Text>
+  </Pressable>
+  <Pressable
+    style={[s.loadTab, driverPanelTab === 'invite' && s.loadTabActive]}
+    onPress={() => setDriverPanelTab('invite')}
+  >
+    <Text style={[s.loadTabText, driverPanelTab === 'invite' && s.loadTabTextActive]}>
+      {t.inviteDriver}
+    </Text>
+  </Pressable>
+</View>
+
+{driverPanelTab === 'invite' && (
 <View style={s.offerCard}>
   <Text style={s.sectionTitle}>{t.inviteDriver}</Text>
 
@@ -1021,7 +1116,9 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
     </View>
   )}
 </View>
+)}
 
+{driverPanelTab === 'drivers' && (
         <View style={s.offerCard}>
           <View style={s.sectionHeader}>
             <Text style={s.sectionTitle}>{t.myDrivers}</Text>
@@ -1039,9 +1136,20 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
           ) : (
             companyDrivers.map(driver => (
               <View key={driver.profile_id} style={s.driverCard}>
-                <Text style={s.vehicleOptionText}>
-                  {driver.full_name || t.unnamedDriver}
-                </Text>
+                <Pressable
+                  onPress={() => setExpandedDriverId(current => current === driver.profile_id ? null : driver.profile_id)}
+                  style={s.offerTop}
+                >
+                  <Text style={s.vehicleOptionText}>
+                    {driver.full_name || t.unnamedDriver}
+                  </Text>
+                  <Text style={s.summaryToggle}>
+                    {expandedDriverId === driver.profile_id ? '▲' : '▼'}
+                  </Text>
+                </Pressable>
+
+                {expandedDriverId === driver.profile_id && (
+                  <>
                 {!!driver.phone && (
                   <Text style={s.detail}>{t.phoneLabel}: {driver.phone}</Text>
                 )}
@@ -1109,10 +1217,13 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                     )}
                   </View>
                 )}
+                  </>
+                )}
               </View>
             ))
           )}
         </View>
+)}
         {!!error && <Text style={s.error}>{error}</Text>}
         {!!notice && <Text style={s.notice}>{notice}</Text>}
 
@@ -1123,6 +1234,14 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
           >
             <Text style={[s.loadTabText, loadTab === 'active' && s.loadTabTextActive]}>
               {t.activeLoadsCount} ({pendingOffers.length + acceptedOffers.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[s.loadTab, loadTab === 'expired' && s.loadTabActive]}
+            onPress={() => setLoadTab('expired')}
+          >
+            <Text style={[s.loadTabText, loadTab === 'expired' && s.loadTabTextActive]}>
+              {t.expiredOffers} ({expiredOffers.length})
             </Text>
           </Pressable>
           <Pressable
@@ -1137,6 +1256,8 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
 
         {loadTab === 'active' ? (
           <>
+        {showPendingOffers && (
+        <>
         <View style={s.sectionHeader}>
           <Text style={s.sectionTitle}>{t.newLoadOffers}</Text>
           <Pressable onPress={() => void loadOffers()}>
@@ -1239,7 +1360,11 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
             </View>
           ))
         )}
+        </>
+        )}
 
+        {showAcceptedOffers && (
+        <>
         <Text style={s.sectionTitle}>{t.acceptedLoadsTitle}</Text>
 
         {acceptedOffers.length === 0 ? (
@@ -1255,17 +1380,26 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
             );
             return (
               <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
-                <View style={s.offerTop}>
-                  <Text style={s.loadNumber}>{offer.load_number}</Text>
-                  <Text style={s.acceptedBadge}>{t.acceptedUpper}</Text>
-                </View>
-                <Text style={s.price}>
-                  {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
-                </Text>
-                <Text style={s.detail}>
-                  {offer.pickup_address} → {offer.delivery_address}
-                </Text>
+                <Pressable
+                  onPress={() => setExpandedAcceptedLoadId(current => current === offer.load_id ? null : offer.load_id)}
+                >
+                  <View style={s.offerTop}>
+                    <Text style={s.loadNumber}>{offer.load_number}</Text>
+                    <Text style={s.acceptedBadge}>{t.acceptedUpper}</Text>
+                  </View>
+                  <Text style={s.price}>
+                    {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
+                  </Text>
+                  <Text style={s.detail}>
+                    {offer.pickup_address} → {offer.delivery_address}
+                  </Text>
+                  <Text style={s.summaryToggle}>
+                    {expandedAcceptedLoadId === offer.load_id ? '▲' : '▼'}
+                  </Text>
+                </Pressable>
 
+                {expandedAcceptedLoadId === offer.load_id && (
+                  <>
                 {!!offer.pickup_customs_location && (
                   <Text style={s.infoText}>{t.pickupCustomsLabel} {offer.pickup_customs_location}</Text>
                 )}
@@ -1353,11 +1487,52 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                     </Text>
                   )}
                 </Pressable>
+                  </>
+                )}
               </View>
             );
           })
         )}
+        </>
+        )}
           </>
+        ) : loadTab === 'expired' ? (
+          <View>
+            <View style={s.sectionHeader}>
+              <Text style={s.sectionTitle}>{t.expiredOffers}</Text>
+              <Pressable onPress={() => void loadOffers()}>
+                <Text style={s.refreshText}>{t.refresh}</Text>
+              </Pressable>
+            </View>
+            {expiredOffers.length === 0 ? (
+              <View style={s.emptyCard}>
+                <Text style={s.emptyTitle}>{t.noExpiredOffers}</Text>
+              </View>
+            ) : (
+              expiredOffers.map(offer => (
+                <Pressable
+                  key={offer.load_id}
+                  style={s.historyRow}
+                  onPress={() => setSelectedExpiredOffer(offer)}
+                >
+                  <View style={s.historyRowTop}>
+                    <Text style={s.historyNumber}>{offer.load_number}</Text>
+                    <Text style={s.historyStatus}>{t.expiredOffers}</Text>
+                  </View>
+                  <Text style={s.historyRoute} numberOfLines={1}>
+                    {offer.pickup_address} → {offer.delivery_address}
+                  </Text>
+                  <Text style={s.historyMeta}>
+                    {offer.response_deadline
+                      ? new Date(offer.response_deadline).toLocaleString('tr-TR')
+                      : t.unspecified}
+                    {' · '}
+                    {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
+                  </Text>
+                </Pressable>
+              ))
+            )}
+          </View>
         ) : (
           <View>
             <View style={s.sectionHeader}>
@@ -1472,6 +1647,174 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
             <Pressable
               style={s.historyCloseButton}
               onPress={() => setSelectedHistoryLoad(null)}
+            >
+              <Text style={s.buttonText}>{t.close}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={selectedExpiredOffer !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedExpiredOffer(null)}
+      >
+        <View style={s.modalBackdrop}>
+          <View style={s.historyModalCard}>
+            <ScrollView>
+              <Text style={s.modalTitle}>{t.loadDetails}</Text>
+              {!!selectedExpiredOffer && (
+                <>
+                  <Text style={s.historyNumber}>{selectedExpiredOffer.load_number}</Text>
+                  <Text style={s.historyStatus}>{t.expiredOffers}</Text>
+
+                  <Text style={s.detailLabel}>{t.pickupAddressTitle}</Text>
+                  <Text style={s.detail}>{selectedExpiredOffer.pickup_address || t.unspecified}</Text>
+
+                  <Text style={s.detailLabel}>{t.deliveryAddressTitle}</Text>
+                  <Text style={s.detail}>{selectedExpiredOffer.delivery_address || t.unspecified}</Text>
+
+                  {!!selectedExpiredOffer.customs_location && <>
+                    <Text style={s.detailLabel}>{t.customs}</Text>
+                    <Text style={s.detail}>{selectedExpiredOffer.customs_location}</Text>
+                  </>}
+
+                  {!!selectedExpiredOffer.cargo_type && <>
+                    <Text style={s.detailLabel}>{t.cargoTypeTitle}</Text>
+                    <Text style={s.detail}>{selectedExpiredOffer.cargo_type}</Text>
+                  </>}
+
+                  {!!selectedExpiredOffer.cargo_description && <>
+                    <Text style={s.detailLabel}>{t.cargoDescriptionTitle}</Text>
+                    <Text style={s.detail}>{selectedExpiredOffer.cargo_description}</Text>
+                  </>}
+
+                  {selectedExpiredOffer.tonnage !== null && <>
+                    <Text style={s.detailLabel}>{t.tonnageTitle}</Text>
+                    <Text style={s.detail}>{selectedExpiredOffer.tonnage} ton</Text>
+                  </>}
+
+                  <Text style={s.detailLabel}>{t.loadingDateTitle}</Text>
+                  <Text style={s.detail}>
+                    {selectedExpiredOffer.pickup_at
+                      ? new Date(selectedExpiredOffer.pickup_at).toLocaleString('tr-TR')
+                      : t.unspecified}
+                  </Text>
+
+                  <Text style={s.detailLabel}>{t.deliveryDateTitle}</Text>
+                  <Text style={s.detail}>
+                    {selectedExpiredOffer.delivery_at
+                      ? new Date(selectedExpiredOffer.delivery_at).toLocaleDateString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])
+                      : t.unspecified}
+                  </Text>
+
+                  <Text style={s.detailLabel}>{t.responseDeadlineTitle}</Text>
+                  <Text style={s.detail}>
+                    {selectedExpiredOffer.response_deadline
+                      ? new Date(selectedExpiredOffer.response_deadline).toLocaleString('tr-TR')
+                      : t.unspecified}
+                  </Text>
+
+                  <Text style={s.detailLabel}>{t.agreedFreight}</Text>
+                  <Text style={s.historyPrice}>
+                    {Number(selectedExpiredOffer.agreed_price).toLocaleString('tr-TR')} {selectedExpiredOffer.currency}
+                  </Text>
+                </>
+              )}
+            </ScrollView>
+            {!!selectedExpiredOffer && (
+              <Pressable
+                style={[
+                  s.historyCloseButton,
+                  { backgroundColor: '#B42318' },
+                ]}
+                disabled={removingExpiredOfferId === selectedExpiredOffer.load_id}
+                onPress={() => confirmRemoveExpiredOffer(selectedExpiredOffer)}
+              >
+                <Text style={s.buttonText}>
+                  {removingExpiredOfferId === selectedExpiredOffer.load_id
+                    ? t.loading
+                    : t.removeExpiredOffer}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={s.historyCloseButton}
+              onPress={() => setSelectedExpiredOffer(null)}
+            >
+              <Text style={s.buttonText}>{t.close}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={showLoyaltyDetails}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowLoyaltyDetails(false)}
+      >
+        <View style={s.modalBackdrop}>
+          <View style={s.historyModalCard}>
+            <ScrollView>
+              <Text style={s.modalTitle}>{t.loyaltyProgram}</Text>
+              {companyVehicles.map(vehicle => {
+                const loyalty = vehicleLoyalty.find(
+                  item => item.vehicle_id === vehicle.id
+                );
+
+                return (
+                  <View key={vehicle.id} style={s.loyaltyBox}>
+                    <Text style={s.loyaltyTitle}>{vehicle.plate_number}</Text>
+                    {loyalty ? (
+                      <>
+                        <Text style={s.loyaltyCount}>
+                          {loyalty.completed_load_count} / 20 {t.completedLoadCount}
+                        </Text>
+                        <View style={s.loyaltyTrack}>
+                          <View
+                            style={[
+                              s.loyaltyProgress,
+                              { width: `${loyalty.progress_count * 5}%` },
+                            ]}
+                          />
+                          <View style={s.maintenanceMarker} />
+                        </View>
+                        <Pressable
+                          style={s.maintenanceStageButton}
+                          onPress={() => setSelectedMaintenanceVehicleId(
+                            selectedMaintenanceVehicleId === vehicle.id ? null : vehicle.id
+                          )}
+                        >
+                          <Text style={s.maintenanceStageText}>
+                            {t.maintenanceStage} · {loyalty.completed_load_count >= 10 ? t.maintenanceUnlocked : t.maintenanceLocked}
+                          </Text>
+                        </Pressable>
+                        {selectedMaintenanceVehicleId === vehicle.id && (
+                          <View style={s.maintenanceDetailsBox}>
+                            <Text style={s.maintenanceDetailsTitle}>{t.maintenanceStage}</Text>
+                            <Text style={s.maintenanceDetailsText}>{t.maintenanceDetails}</Text>
+                          </View>
+                        )}
+                        {loyalty.is_eligible ? (
+                          <Text style={s.loyaltySuccess}>{t.loyaltyCongratsText}</Text>
+                        ) : (
+                          <Text style={s.loyaltyInfo}>
+                            {t.loyaltyRemainingText} {20 - loyalty.completed_load_count} {t.loadsRemaining}
+                          </Text>
+                        )}
+                      </>
+                    ) : (
+                      <Text style={s.loyaltyInfo}>{t.loyaltyInfoMissing}</Text>
+                    )}
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              style={s.historyCloseButton}
+              onPress={() => setShowLoyaltyDetails(false)}
             >
               <Text style={s.buttonText}>{t.close}</Text>
             </Pressable>
@@ -1642,6 +1985,8 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E4E9F0',
   },
+  summaryCardActive: { borderColor: '#D9A441', backgroundColor: '#FFF9EA' },
+  summaryToggle: { color: '#68768A', fontSize: 11, fontWeight: '900', marginTop: 7 },
   summaryNumber: { fontSize: 27, fontWeight: '900', color: '#10243E' },
   summaryLabel: { fontSize: 12, color: '#68768A', marginTop: 5 },
   sectionHeader: {
@@ -1718,6 +2063,47 @@ const s = StyleSheet.create({
     backgroundColor: '#E4E9F0',
     borderRadius: 8,
     overflow: 'hidden',
+  },
+  maintenanceMarker: {
+    position: 'absolute',
+    left: '50%',
+    top: 0,
+    bottom: 0,
+    width: 3,
+    marginLeft: -1.5,
+    backgroundColor: '#10243E',
+  },
+  maintenanceStageButton: {
+    alignSelf: 'flex-start',
+    marginTop: 9,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 7,
+    backgroundColor: '#FFF1CC',
+  },
+  maintenanceStageText: {
+    color: '#805B12',
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  maintenanceDetailsBox: {
+    marginTop: 9,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: '#F5F8FC',
+    borderWidth: 1,
+    borderColor: '#DCE5EF',
+  },
+  maintenanceDetailsTitle: {
+    color: '#10243E',
+    fontSize: 11,
+    fontWeight: '900',
+    marginBottom: 6,
+  },
+  maintenanceDetailsText: {
+    color: '#526174',
+    fontSize: 11,
+    lineHeight: 17,
   },
   loyaltyProgress: {
     height: '100%',
