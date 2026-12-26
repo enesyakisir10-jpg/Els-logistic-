@@ -1,2 +1,5 @@
 [functions.send-push-notification]
 verify_jwt = false
+
+[functions.factory-load-tracking]
+verify_jwt = false

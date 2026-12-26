@@ -80,6 +80,8 @@ type Offer = {
   pickup_customs_location: string | null;
   delivery_customs_location: string | null;
   agreed_price: number;
+  quickpay_enabled: boolean;
+  quickpay_price: number | null;
   currency: string;
   offer_status: string;
   response_deadline: string | null;
@@ -111,6 +113,7 @@ export default function CarrierScreen() {
   const t = useTranslations(language);
 
   const [checking, setChecking] = useState(true);
+  const [carrierLevel, setCarrierLevel] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [completedLoads, setCompletedLoads] = useState<CompletedCarrierLoad[]>([]);
@@ -383,7 +386,21 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
           return;
         }
 
+        let level: number | null = null;
+
+        if (profile.company_id) {
+          const { data: company, error: companyError } = await supabase
+            .from('carrier_companies')
+            .select('carrier_level')
+            .eq('id', profile.company_id)
+            .single();
+
+          if (companyError) throw companyError;
+          level = company?.carrier_level ?? null;
+        }
+
         if (active) {
+          setCarrierLevel(level);
           await loadCompanyVehicles(profile.company_id);
           await loadVehicleLoyalty();
           await loadCompanyDrivers();
@@ -407,7 +424,8 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   async function respondToOffer(
     offer: Offer,
     accept: boolean,
-    reason: string | null = null
+    reason: string | null = null,
+    paymentOption: 'standard' | 'quickpay' = 'standard'
   ) {
     setSubmittingId(offer.load_id);
     setError('');
@@ -419,6 +437,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         p_load_id: offer.load_id,
         p_accept: accept,
         p_rejection_reason: reason,
+        p_payment_option: paymentOption,
       }
     );
 
@@ -484,6 +503,32 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   }
 
   function confirmAccept(offer: Offer) {
+    const quickpayAvailable =
+      offer.quickpay_enabled && offer.quickpay_price !== null;
+
+    if (quickpayAvailable) {
+      Alert.alert(
+        'Ödeme tercihini seç',
+        `${offer.load_number}\n\nStandart ödeme: ${Number(offer.agreed_price).toLocaleString('tr-TR')} ${offer.currency}\nQuickPay (%6,5 indirim): ${Number(offer.quickpay_price).toLocaleString('tr-TR')} ${offer.currency}`,
+        [
+          { text: t.giveUp, style: 'cancel' },
+          {
+            text: 'Standart kabul et',
+            onPress: () => {
+              void respondToOffer(offer, true, null, 'standard');
+            },
+          },
+          {
+            text: 'QuickPay kabul et',
+            onPress: () => {
+              void respondToOffer(offer, true, null, 'quickpay');
+            },
+          },
+        ]
+      );
+      return;
+    }
+
     Alert.alert(
       t.acceptOfferTitle,
       `${offer.load_number} ${t.acceptOfferQuestion} ${offer.agreed_price} ${offer.currency}`,
@@ -492,7 +537,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
         {
           text: 'Kabul et',
           onPress: () => {
-            void respondToOffer(offer, true);
+            void respondToOffer(offer, true, null, 'standard');
           },
         },
       ]
@@ -918,6 +963,90 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
 </View>}
 
 <View style={s.offerCard}>
+  <Pressable
+    onPress={() => router.push('/carrier/announcements')}
+    style={{
+      backgroundColor: '#FFF9EC',
+      borderColor: '#F0DDAF',
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 16,
+    }}
+  >
+    <Text style={{ color: '#172B4D', fontSize: 17, fontWeight: '800' }}>
+      📢 {({
+        tr: 'BİLGİLENDİRMELER',
+        en: 'ANNOUNCEMENTS',
+        ro: 'INFORMĂRI',
+        bg: 'ИНФОРМАЦИЯ',
+        pl: 'INFORMACJE',
+      })[language]}
+    </Text>
+    <Text style={{ color: '#596579', fontSize: 13, marginTop: 6 }}>
+      {({
+        tr: 'Taşıyıcı çalışma modeli ve koşulları',
+        en: 'Carrier working models and conditions',
+        ro: 'Modele și condiții de colaborare pentru transportatori',
+        bg: 'Модели и условия за работа на превозвачите',
+        pl: 'Modele współpracy i warunki dla przewoźników',
+      })[language]}
+    </Text>
+    <Text style={{ color: '#B78322', fontWeight: '800', marginTop: 10 }}>
+      {({
+        tr: 'DETAYLARI GÖR  ›',
+        en: 'VIEW DETAILS  ›',
+        ro: 'VEZI DETALII  ›',
+        bg: 'ВИЖТЕ ПОДРОБНОСТИ  ›',
+        pl: 'ZOBACZ SZCZEGÓŁY  ›',
+      })[language]}
+    </Text>
+  </Pressable>
+</View>
+
+{carrierLevel === 1 && (
+  <View style={s.offerCard}>
+    <Pressable
+      onPress={() => router.push('/carrier/availability')}
+      style={{
+        backgroundColor: '#FFF9EC',
+        borderColor: '#F0DDAF',
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: 16,
+      }}
+    >
+      <Text style={{ color: '#172B4D', fontSize: 17, fontWeight: '800' }}>
+        🚛 {({
+          tr: 'BOŞ ARAÇ BİLDİRİMİ',
+          en: 'VEHICLE AVAILABILITY',
+          ro: 'DISPONIBILITATE VEHICUL',
+          bg: 'СВОБОДЕН АВТОМОБИЛ',
+          pl: 'DOSTĘPNOŚĆ POJAZDU',
+        })[language]}
+      </Text>
+      <Text style={{ color: '#596579', fontSize: 13, marginTop: 6 }}>
+        {({
+          tr: 'Müsait olacak aracınızın plakasını, ülkesini, şehrini ve tarihini bildirin.',
+          en: 'Report your vehicle plate, country, city and availability date.',
+          ro: 'Raportați numărul, țara, orașul și data disponibilității vehiculului.',
+          bg: 'Посочете регистрационния номер, държавата, града и датата на наличност.',
+          pl: 'Podaj numer rejestracyjny, kraj, miasto i datę dostępności pojazdu.',
+        })[language]}
+      </Text>
+      <Text style={{ color: '#B78322', fontWeight: '800', marginTop: 10 }}>
+        {({
+          tr: 'BİLDİRİM OLUŞTUR  ›',
+          en: 'CREATE REPORT  ›',
+          ro: 'CREAȚI RAPORT  ›',
+          bg: 'СЪЗДАЙТЕ СЪОБЩЕНИЕ  ›',
+          pl: 'UTWÓRZ ZGŁOSZENIE  ›',
+        })[language]}
+      </Text>
+    </Pressable>
+  </View>
+)}
+
+<View style={s.offerCard}>
   <View style={s.sectionHeader}>
     <Text style={s.sectionTitle}>{t.myVehicles}</Text>
     <Pressable onPress={() => {
@@ -1286,6 +1415,14 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                 {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
               </Text>
               <Text style={s.priceLabel}>{t.offeredFreight}</Text>
+              {offer.quickpay_enabled && offer.quickpay_price !== null && (
+                <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: '#EAF7EF' }}>
+                  <Text style={{ fontWeight: '700', color: '#16834A' }}>
+                    QuickPay (%6,5 indirim): {Number(offer.quickpay_price).toLocaleString('tr-TR')} {offer.currency}
+                  </Text>
+                  <Text style={s.detail}>Teslimat onayından itibaren 4 gün içinde ödeme</Text>
+                </View>
+              )}
 
               <View style={s.line} />
 

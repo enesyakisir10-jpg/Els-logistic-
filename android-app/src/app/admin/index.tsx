@@ -221,6 +221,7 @@ export default function AdminScreen() {
   const [loadCargoDescription, setLoadCargoDescription] = useState('');
   const [loadTonnage, setLoadTonnage] = useState('');
   const [loadPrice, setLoadPrice] = useState('');
+  const [quickpayEnabled, setQuickpayEnabled] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const approvedCompanies = companies.filter(company => company.approval_status === 'approved');
 
@@ -655,6 +656,7 @@ export default function AdminScreen() {
       p_delivery_at: deliveryDate.toISOString(),
       p_customs_location: loadCustoms.trim() || null,
       p_currency: 'EUR',
+      p_quickpay_enabled: quickpayEnabled,
     });
 
     setLoading(false);
@@ -675,6 +677,7 @@ export default function AdminScreen() {
     setLoadCargoDescription('');
     setLoadTonnage('');
     setLoadPrice('');
+    setQuickpayEnabled(false);
 
     Alert.alert('Başarılı', 'Taşıma teklifi seçilen firmaya gönderildi.');
     await loadLoads();
@@ -1380,6 +1383,35 @@ export default function AdminScreen() {
                 <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
                 <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
                 <TextInput style={s.input} placeholder="Navlun fiyatı (EUR) *" value={loadPrice} onChangeText={setLoadPrice} keyboardType="decimal-pad" />
+                {loadPrice.trim() !== '' && Number.isFinite(Number(loadPrice)) && Number(loadPrice) > 0 && (
+                  <View style={[s.card, { marginTop: 0, marginBottom: 10 }]}>
+                    <Text style={s.detail}>Standart ödeme: {Number(loadPrice).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR</Text>
+                    {quickpayEnabled && (
+                      <>
+                        <Text style={{ fontWeight: '700', color: '#16834A', marginTop: 6 }}>
+                          QuickPay (%6,5 indirim): {(Math.round(Number(loadPrice) * 0.935 * 100) / 100).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR
+                        </Text>
+                        <Text style={s.muted}>Teslimat onayından itibaren 4 gün içinde ödeme</Text>
+                      </>
+                    )}
+                  </View>
+                )}
+                <Pressable
+                  style={[s.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                  onPress={() => setQuickpayEnabled(value => !value)}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.cardTitle}>QuickPay (%6,5 indirim)</Text>
+                    <Text style={s.muted}>
+                      {quickpayEnabled
+                        ? 'Açık: Taşıyıcı indirimli erken ödeme seçeneğini görecek.'
+                        : 'Kapalı: Yalnızca standart ödeme seçeneği sunulacak.'}
+                    </Text>
+                  </View>
+                  <Text style={{ fontWeight: '700', color: quickpayEnabled ? '#16834A' : '#777' }}>
+                    {quickpayEnabled ? 'AÇIK ✓' : 'KAPALI'}
+                  </Text>
+                </Pressable>
 
                 <Pressable style={s.primaryButton} onPress={createLoad} disabled={loading}>
                   <Text style={s.buttonText}>

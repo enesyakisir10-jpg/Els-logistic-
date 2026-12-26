@@ -366,7 +366,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       ] = await Promise.all([
         supabase
           .from("loads")
-          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
+          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
           .order("created_at", { ascending: false }),
         supabase
           .from("carrier_companies")
@@ -1132,7 +1132,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         refreshVehicles
       ] = await Promise.all([
         supabase.from("loads")
-          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
+          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
           .order("created_at", { ascending: false }),
         supabase.from("carrier_companies")
           .select("id, company_name"),
@@ -2095,6 +2095,44 @@ const inputStyle = {
                   </span>
                 </label>
 
+                {form.price !== "" && Number.isFinite(Number(form.price)) && Number(form.price) > 0 && (
+                  <div style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: "12px",
+                    marginTop: "12px",
+                    marginBottom: "16px"
+                  }}>
+                    <div style={{
+                      padding: "16px",
+                      borderRadius: "10px",
+                      background: "#f1f5f9",
+                      border: "1px solid #cbd5e1"
+                    }}>
+                      <div style={{ fontSize: "13px", color: "#64748b" }}>Standart vade</div>
+                      <div style={{ fontSize: "23px", fontWeight: "700", color: "#1e293b" }}>
+                        {Number(form.price).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#64748b" }}>Standart navlun bedeli</div>
+                    </div>
+
+                    {quickpayEnabled && (
+                      <div style={{
+                        padding: "16px",
+                        borderRadius: "10px",
+                        background: "#ecfdf5",
+                        border: "1px solid #86efac"
+                      }}>
+                        <div style={{ fontSize: "13px", color: "#15803d" }}>QuickPay (%6,5 indirim)</div>
+                        <div style={{ fontSize: "23px", fontWeight: "700", color: "#15803d" }}>
+                          {(Math.round(Number(form.price) * 0.935 * 100) / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#15803d" }}>Teslimat onayından itibaren 4 gün içinde ödeme</div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <label style={labelStyle}>
                   Yük detayları
                   <textarea
@@ -2257,6 +2295,15 @@ const inputStyle = {
                                     }}>
                                       {offerLabel}
                                     </span>
+                                    {offerStatus === "accepted" && (
+                                      <div style={{ marginTop: "7px", fontSize: "11px", fontWeight: 700, color: load.selected_payment_type === "quickpay" ? "#16834b" : "#475569" }}>
+                                        {load.selected_payment_type === "quickpay"
+                                          ? "QUICKPAY KABUL EDİLDİ"
+                                          : load.selected_payment_type === "standard"
+                                            ? "STANDART VADE KABUL EDİLDİ"
+                                            : "ÖDEME TÜRÜ BİLGİSİ YOK"}
+                                      </div>
+                                    )}
                                   </td>
 
                                   <td style={{ padding: "13px 11px", width: "15%", verticalAlign: "top" }}>
@@ -2333,6 +2380,7 @@ const inputStyle = {
                                         <div><strong>Yük türü:</strong><br />{load.cargoType || "Belirtilmedi"}</div>
                                         <div><strong>Tonaj:</strong><br />{load.tonnage ?? "Belirtilmedi"} ton</div>
                                         <div><strong>Navlun:</strong><br />{load.price !== "" ? `${load.price} ${load.currency || "EUR"}` : "Belirtilmedi"}</div>
+                                        <div><strong>Ödeme tercihi:</strong><br />{load.carrier_offer_status === "accepted" ? (load.selected_payment_type === "quickpay" ? "QuickPay (%6,5 indirim)" : load.selected_payment_type === "standard" ? "Standart vade" : "Bilgi yok") : "Taşıyıcı yanıtı bekleniyor"}</div>
                                         <div><strong>Yükleme adresi:</strong><br />{load.pickup || "Belirtilmedi"}</div>
                                         <div><strong>Teslimat adresi:</strong><br />{load.destination || "Belirtilmedi"}</div>
                                         <div><strong>Varış gümrüğü:</strong><br />{load.customs || "Belirtilmedi"}</div>
@@ -4247,6 +4295,10 @@ const inputStyle = {
                               }}>{payment.company_name || "-"}</td>
                               <td style={{
                                 padding: "14px 12px",
+                                borderBottom: "1px solid #edf0f4"
+                              }}>{payment.payment_type === "quickpay" ? "QuickPay" : "Standart"}</td>
+                              <td style={{
+                                padding: "14px 12px",
                                 borderBottom: "1px solid #edf0f4",
                                 fontWeight: 600,
                                 whiteSpace: "nowrap"
@@ -4268,6 +4320,16 @@ const inputStyle = {
                                 }}>
                                   {payment.paid ? "Ödendi" : "Bekliyor"}
                                 </span>
+                              </td>
+                              <td style={{
+                                padding: "14px 12px",
+                                borderBottom: "1px solid #edf0f4",
+                                whiteSpace: "nowrap",
+                                color: "#64748b"
+                              }}>
+                                {payment.due_at
+                                  ? new Date(payment.due_at).toLocaleDateString("tr-TR")
+                                  : "-"}
                               </td>
                               <td style={{
                                 padding: "14px 12px",
