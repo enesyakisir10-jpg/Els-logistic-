@@ -4,3 +4,9 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local secrets and temporary files
+.env*
+*.swp
+supabase/.temp/
+*.backup
