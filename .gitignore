@@ -10,3 +10,5 @@ dist/
 *.swp
 supabase/.temp/
 *.backup
+
+src2/main.jsx.backup-*
