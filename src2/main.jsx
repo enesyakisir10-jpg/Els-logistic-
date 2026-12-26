@@ -25,6 +25,7 @@ const menu = [
   "Sürücüler",
   "Araçlar",
   "Araç Takip",
+  "Boş Araç Bildirimleri",
   "Belgeler",
   "Ödemeler",
   "Ayarlar"
@@ -161,6 +162,10 @@ function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [factoryLoadNumber, setFactoryLoadNumber] = useState("");
+  const [factoryTracking, setFactoryTracking] = useState(null);
+  const [factoryTrackingLoading, setFactoryTrackingLoading] = useState(false);
+  const [factoryTrackingError, setFactoryTrackingError] = useState("");
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
   const [maintenanceLoading, setMaintenanceLoading] = useState(true);
@@ -258,6 +263,8 @@ function App() {
     const [editingId, setEditingId] = useState(null);
 const [viewingLoad, setViewingLoad] = useState(null);
 const [expandedVehicleId, setExpandedVehicleId] = useState(null);
+const [vehiclePlateSearch, setVehiclePlateSearch] = useState("");
+const [searchedVehiclePlate, setSearchedVehiclePlate] = useState("");
 const [activePage, setActivePage] = useState("Genel Bakış");
   const [carrierApplications, setCarrierApplications] = useState([]);
   const [applicationsLoading, setApplicationsLoading] = useState(false);
@@ -272,6 +279,9 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   const [companies, setCompanies] = useState([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
   const [companiesError, setCompaniesError] = useState("");
+  const [availabilityReports, setAvailabilityReports] = useState([]);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
   const [drivers, setDrivers] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [documents, setDocuments] = useState([]);
@@ -294,6 +304,9 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   const [evidencePreviewUrl, setEvidencePreviewUrl] = useState("");
   const [evidencePreviewLoading, setEvidencePreviewLoading] = useState(false);
   const [evidencePreviewError, setEvidencePreviewError] = useState("");
+  const [documentReviewReason, setDocumentReviewReason] = useState("");
+  const [documentReviewSaving, setDocumentReviewSaving] = useState(false);
+  const [documentReviewError, setDocumentReviewError] = useState("");
   const [expandedEvidenceLoadId, setExpandedEvidenceLoadId] = useState(null);
   const [loadSearchQuery, setLoadSearchQuery] = useState("");
   const [searchedLoadId, setSearchedLoadId] = useState(null);
@@ -319,6 +332,8 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       capacity: ""
     }
   ]);
+
+  const [quickpayEnabled, setQuickpayEnabled] = useState(false);
 
   const [form, setForm] = useState({
     cargoType: "",
@@ -471,7 +486,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
 
       const [companyResult, profileResult, vehicleResult, driverResult] = await Promise.all([
         supabase.from("carrier_companies").select(
-          "id, owner_profile_id, company_name, company_email, company_phone, approval_status, created_at"
+          "id, owner_profile_id, company_name, company_email, company_phone, approval_status, carrier_level, created_at"
         ).order("created_at", { ascending: false }),
         supabase.from("profiles").select("id, full_name"),
         supabase.from("vehicles").select("id, company_id"),
@@ -518,6 +533,50 @@ const [activePage, setActivePage] = useState("Genel Bakış");
 
 
   useEffect(() => {
+    if (!currentUser || activePage !== "Boş Araç Bildirimleri") return;
+
+    let alive = true;
+
+    async function loadAvailabilityReports() {
+      setAvailabilityLoading(true);
+      setAvailabilityError("");
+
+      const [reportResult, vehicleResult, companyResult] = await Promise.all([
+        supabase.from("vehicle_availability_reports").select(
+          "id, company_id, vehicle_id, country, city, available_date, created_at"
+        ).order("available_date", { ascending: true }),
+        supabase.from("vehicles").select("id, plate_number"),
+        supabase.from("carrier_companies").select("id, company_name")
+      ]);
+
+      if (!alive) return;
+
+      const failed = [reportResult, vehicleResult, companyResult].find(result => result.error);
+      if (failed) {
+        setAvailabilityError("Boş araç bildirimleri yüklenemedi: " + failed.error.message);
+        setAvailabilityLoading(false);
+        return;
+      }
+
+      const vehicles = new Map((vehicleResult.data || []).map(item => [item.id, item.plate_number]));
+      const companies = new Map((companyResult.data || []).map(item => [item.id, item.company_name]));
+
+      setAvailabilityReports((reportResult.data || []).map(report => ({
+        ...report,
+        plate_number: vehicles.get(report.vehicle_id) || "-",
+        company_name: companies.get(report.company_id) || "-"
+      })));
+      setAvailabilityLoading(false);
+    }
+
+    loadAvailabilityReports();
+
+    return () => {
+      alive = false;
+    };
+  }, [currentUser, activePage]);
+
+  useEffect(() => {
     const resourcePages = ["Genel Bakış", "Sürücüler", "Araçlar", "Belgeler", "Ödemeler"];
     if (!currentUser || !resourcePages.includes(activePage)) return;
 
@@ -546,11 +605,11 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason, invoice_amount, invoice_currency, invoice_matches_agreed"
         ).order("uploaded_at", { ascending: false }),
         supabase.from("payments").select(
-          "id, load_id, amount, currency, paid, paid_at"
+          "id, load_id, amount, currency, paid, paid_at, payment_type, due_at"
         ).order("paid", { ascending: true }),
         supabase.from("profiles").select("id, full_name"),
         supabase.from("carrier_companies").select("id, company_name"),
-        supabase.from("loads").select("id, load_number, carrier_company_id, vehicle_id, driver_id, status, tonnage, cargo_type, pickup_address, delivery_address, created_at")
+        supabase.from("loads").select("id, load_number, carrier_company_id, vehicle_id, driver_id, status, tonnage, cargo_type, pickup_address, delivery_address, agreed_price, currency, pickup_at, delivery_at, created_at")
       ]);
 
       if (!alive) return;
@@ -577,14 +636,14 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         (loadResult.data || []).map(item => [item.id, item])
       );
       const vehicleMap = new Map(
-        (vehicleResult.data || []).map(item => [item.id, item.plate_number])
+        (vehicleResult.data || []).map(item => [item.id, item])
       );
 
       setDrivers((driverResult.data || []).map(driver => ({
         ...driver,
         full_name: profileMap.get(driver.profile_id) || "İsimsiz sürücü",
         company_name: companyMap.get(driver.company_id) || "Firma bulunamadı",
-        plate_number: vehicleMap.get(driver.vehicle_id) || "Araç atanmamış"
+        plate_number: vehicleMap.get(driver.vehicle_id)?.plate_number || "Araç atanmamış"
       })));
 
       const activeStatuses = ["assigned", "accepted", "loading", "in_transit"];
@@ -594,8 +653,13 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         const relatedLoads = (loadResult.data || []).filter(
           load => load.vehicle_id === vehicle.id
         );
+        const activeLoad = relatedLoads
+          .filter(load => activeStatuses.includes(load.status))
+          .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+
         return {
           ...vehicle,
+          active_load_number: activeLoad?.load_number || "",
           company_name: companyMap.get(vehicle.company_id) || "Firma bulunamadı",
           assigned_driver: profileMap.get(vehicle.assigned_driver_id) || "Sürücü atanmamış",
           has_active_load: relatedLoads.some(load => activeStatuses.includes(load.status)),
@@ -619,15 +683,33 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         ) || "Sürücü bulunamadı"
       })));
 
-      setDocuments(allEvidence.filter(document => document.review_status === "pending").map(document => ({
-        ...document,
-        load_number: loadMap.get(document.load_id)?.load_number || "Taşıma bulunamadı",
-        driver_name: document.driver_id
-          ? profileMap.get(
-              (driverResult.data || []).find(driver => driver.id === document.driver_id)?.profile_id
-            ) || "Sürücü bulunamadı"
-          : "Sürücü belirtilmemiş"
-      })));
+      const driverMap = new Map(
+        (driverResult.data || []).map(item => [item.id, item])
+      );
+
+      setDocuments(allEvidence
+        .filter(document => document.review_status === "pending")
+        .map(document => {
+          const load = loadMap.get(document.load_id);
+          const driver = driverMap.get(document.driver_id || load?.driver_id);
+          const vehicle = vehicleMap.get(load?.vehicle_id);
+
+          return {
+            ...document,
+            load_number: load?.load_number || "Taşıma bulunamadı",
+            company_name: companyMap.get(load?.carrier_company_id) || "Firma bulunamadı",
+            driver_name: profileMap.get(driver?.profile_id) || "Sürücü belirtilmemiş",
+            vehicle_plate: vehicle?.plate_number || "Araç atanmamış",
+            trailer_plate: vehicle?.trailer_plate || "",
+            pickup_address: load?.pickup_address || "-",
+            delivery_address: load?.delivery_address || "-",
+            tonnage: load?.tonnage,
+            cargo_type: load?.cargo_type || "-",
+            agreed_price: load?.agreed_price,
+            currency: load?.currency || "EUR",
+            load_status: load?.status || "-"
+          };
+        }));
 
       setPayments((paymentResult.data || []).map(payment => ({
         ...payment,
@@ -841,6 +923,83 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     }
   }
 
+  async function reviewLoadEvidence(documentId, decision) {
+    const reason = documentReviewReason.trim();
+
+    if (decision === "rejected" && reason.length < 3) {
+      setDocumentReviewError("Belgeyi reddetmek için en az 3 karakterlik gerekçe yazmalısınız.");
+      return;
+    }
+
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      setDocumentReviewError("Yönetici oturumu doğrulanamadı.");
+      return;
+    }
+
+    setDocumentReviewSaving(true);
+    setDocumentReviewError("");
+
+    const { data, error } = await supabase
+      .from("load_stage_evidence")
+      .update({
+        review_status: decision,
+        reviewed_by: user.id,
+        reviewed_at: new Date().toISOString(),
+        rejection_reason: decision === "rejected" ? reason : null
+      })
+      .eq("id", documentId)
+      .eq("review_status", "pending")
+      .select("id")
+      .maybeSingle();
+
+    setDocumentReviewSaving(false);
+
+    if (error || !data) {
+      setDocumentReviewError(
+        "İşlem başarısız: " +
+        (error?.message || "Belge artık beklemede değil veya işlem yetkiniz bulunmuyor.")
+      );
+      return;
+    }
+
+    setDocuments(previous => previous.filter(item => item.id !== documentId));
+    setOverviewEvidence(previous => previous.map(item =>
+      item.id === documentId
+        ? {
+            ...item,
+            review_status: decision,
+            reviewed_by: user.id,
+            reviewed_at: new Date().toISOString(),
+            rejection_reason: decision === "rejected" ? reason : null
+          }
+        : item
+    ));
+
+    setSelectedEvidence(null);
+    setEvidencePreviewUrl("");
+    setDocumentReviewReason("");
+    setDocumentReviewError("");
+  }
+
+  async function updateCarrierLevel(companyId, level) {
+    const { error } = await supabase.rpc("set_carrier_company_level", {
+      p_company_id: companyId,
+      p_level: Number(level)
+    });
+
+    if (error) {
+      alert("Firma seviyesi güncellenemedi: " + error.message);
+      return;
+    }
+
+    setCompanies(previous => previous.map(company =>
+      company.id === companyId
+        ? { ...company, carrier_level: Number(level) }
+        : company
+    ));
+  }
+
   async function reviewCarrierApplication(applicationId, decision) {
     const action = decision === "approved" ? "onaylamak" : "reddetmek";
     if (!window.confirm("Bu başvuruyu " + action + " istediğinize emin misiniz?")) return;
@@ -956,7 +1115,8 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           p_pickup_at: pickupDate.toISOString(),
           p_customs_location: form.customs || null,
           p_currency: "EUR",
-          p_delivery_at: deliveryDate.toISOString()
+          p_delivery_at: deliveryDate.toISOString(),
+          p_quickpay_enabled: quickpayEnabled
         });
 
         if (error) throw error;
@@ -1033,6 +1193,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         deliveryAt: ""
       });
 
+      setQuickpayEnabled(false);
       setShowForm(false);
       setViewingLoad(null);
     } catch (error) {
@@ -1063,6 +1224,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       deliveryAt: toLocalDateTime(load.delivery_at)
     });
 
+    setQuickpayEnabled(false);
     setEditingId(load.id);
     setShowForm(true);
     setViewingLoad(null);
@@ -1208,6 +1370,40 @@ function removeCarrierVehicle(id, index) {
     }
   }
 
+  async function handleFactoryTrack(event) {
+    event.preventDefault();
+    setFactoryTrackingError("");
+    setFactoryTracking(null);
+
+    const loadNumber = factoryLoadNumber.trim().toUpperCase();
+
+    if (!/^LUN-[0-9]+$/.test(loadNumber)) {
+      setFactoryTrackingError("Lütfen geçerli bir LUN yük numarası girin.");
+      return;
+    }
+
+    setFactoryTrackingLoading(true);
+
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "factory-load-tracking",
+        { body: { load_number: loadNumber } }
+      );
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      if (!data?.load) throw new Error("Takip bilgisi alınamadı.");
+
+      setFactoryTracking(data);
+    } catch (error) {
+      setFactoryTrackingError(
+        error?.message || "Takip bilgileri alınamadı. Tekrar deneyin."
+      );
+    } finally {
+      setFactoryTrackingLoading(false);
+    }
+  }
+
   async function handleLogout() {
     const { error } = await supabase.auth.signOut();
     if (error) {
@@ -1317,59 +1513,316 @@ const inputStyle = {
   }
 
   if (!currentUser) {
+    const factoryGps = factoryTracking?.gps;
+    const factoryMapLocations = factoryGps ? [{
+      vehicle_id: "factory-tracking",
+      plate_number: factoryTracking?.vehicle?.plate_number || "Araç",
+      driver_name: factoryTracking?.driver?.full_name || "Sürücü bilgisi yok",
+      company_name: "LUNARIS GROUP",
+      latitude: factoryGps.latitude,
+      longitude: factoryGps.longitude,
+      recorded_at: factoryGps.recorded_at
+    }] : [];
+
+    const factoryStatusLabels = {
+      created: "Yeni oluşturuldu",
+      assigned: "Taşıyıcıya atandı",
+      accepted: "Taşıma kabul edildi",
+      rejected: "Taşıma reddedildi",
+      loading: "Yükleme aşamasında",
+      in_transit: "Yolda",
+      delivered: "Teslim edildi",
+      completed: "Tamamlandı",
+      cancelled: "İptal edildi"
+    };
+
+    const evidenceLabels = {
+      delivery_note: "Teslim alma belgesi",
+      packing_list: "Paketleme listesi",
+      customs_document: "Gümrük belgesi",
+      unloading_photo: "Boşaltma fotoğrafı",
+      signed_cmr: "İmzalı CMR"
+    };
+
     return (
-      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#101b30", padding: "20px", fontFamily: "Arial, sans-serif" }}>
-        <form onSubmit={handleLogin} style={{ width: "100%", maxWidth: "390px", background: "white", padding: "32px", borderRadius: "12px", boxSizing: "border-box" }}>
-          <h2 style={{ marginTop: 0, color: "#172033" }}>ELS Yönetici Girişi</h2>
-          <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "25px" }}>Yönetim paneline erişmek için giriş yapın.</p>
-          <label style={labelStyle}>
-            E-posta
-            <input type="email" required autoComplete="username" value={loginEmail} onChange={event => setLoginEmail(event.target.value)} style={inputStyle} />
-          </label>
-          <label style={labelStyle}>
-            Şifre
-            <input type="password" required autoComplete="current-password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} style={inputStyle} />
-          </label>
-          {loginError && <p style={{ color: "#b42318", fontSize: "13px" }}>{loginError}</p>}
-          <button type="submit" disabled={loginLoading} style={{ ...buttonStyle, width: "100%", opacity: loginLoading ? 0.6 : 1 }}>
-            {loginLoading ? "Giriş yapılıyor..." : "Giriş Yap"}
-          </button>
+      <div style={{
+        minHeight: "100vh",
+        background: "#101b30",
+        padding: "35px 20px",
+        boxSizing: "border-box",
+        fontFamily: "Arial, sans-serif"
+      }}>
+        <div style={{
+          maxWidth: "1050px",
+          margin: "0 auto",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "flex-start",
+          flexWrap: "wrap",
+          gap: "24px"
+        }}>
+          <form onSubmit={handleLogin} style={{
+            width: "100%",
+            maxWidth: "390px",
+            background: "white",
+            padding: "30px",
+            borderRadius: "12px",
+            boxSizing: "border-box"
+          }}>
+            <img
+              src={nFirtinaLogo}
+              alt="LUNARIS GROUP"
+              style={{
+                display: "block",
+                width: "170px",
+                maxWidth: "100%",
+                height: "auto",
+                objectFit: "contain",
+                margin: "0 auto 20px"
+              }}
+            />
+            <h2 style={{ marginTop: 0, color: "#172033" }}>Yönetici Girişi</h2>
+            <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "25px" }}>
+              Yönetim paneline erişmek için giriş yapın.
+            </p>
+            <label style={labelStyle}>
+              E-posta
+              <input
+                type="email"
+                required
+                autoComplete="username"
+                value={loginEmail}
+                onChange={event => setLoginEmail(event.target.value)}
+                style={inputStyle}
+              />
+            </label>
+            <label style={labelStyle}>
+              Şifre
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={event => setLoginPassword(event.target.value)}
+                style={inputStyle}
+              />
+            </label>
+            {loginError && (
+              <p style={{ color: "#b42318", fontSize: "13px" }}>{loginError}</p>
+            )}
+            <button
+              type="submit"
+              disabled={loginLoading}
+              style={{
+                ...buttonStyle,
+                width: "100%",
+                opacity: loginLoading ? 0.6 : 1
+              }}
+            >
+              {loginLoading ? "Giriş yapılıyor..." : "Giriş Yap"}
+            </button>
+          </form>
+
+          <div style={{
+            width: "100%",
+            maxWidth: "590px",
+            background: "white",
+            padding: "30px",
+            borderRadius: "12px",
+            boxSizing: "border-box"
+          }}>
+            <div style={{
+              borderBottom: "1px solid #e2e8f0",
+              paddingBottom: "18px",
+              marginBottom: "22px"
+            }}>
+              <div style={{
+                color: "#b88924",
+                fontSize: "12px",
+                fontWeight: "bold",
+                letterSpacing: "2px"
+              }}>
+                LUNARIS GROUP
+              </div>
+              <h2 style={{ margin: "8px 0", color: "#172033" }}>
+                Fabrika Yük Takibi
+              </h2>
+              <p style={{ color: "#64748b", fontSize: "14px", margin: 0 }}>
+                Taşımanızın güncel durumunu ve onaylanmış belgelerini görüntüleyin.
+              </p>
+            </div>
+
+            <form onSubmit={handleFactoryTrack}>
+              <label style={labelStyle}>
+                LUN Yük Numarası
+                <input
+                  type="text"
+                  required
+                  placeholder="Örnek: LUN-1766000000000"
+                  value={factoryLoadNumber}
+                  onChange={event => setFactoryLoadNumber(event.target.value.toUpperCase())}
+                  style={inputStyle}
+                />
+              </label>
+              {factoryTrackingError && (
+                <p style={{
+                  color: "#b42318",
+                  background: "#fef2f2",
+                  padding: "11px",
+                  borderRadius: "7px",
+                  fontSize: "13px"
+                }}>
+                  {factoryTrackingError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={factoryTrackingLoading}
+                style={{
+                  ...buttonStyle,
+                  width: "100%",
+                  background: "#b88924",
+                  opacity: factoryTrackingLoading ? 0.6 : 1
+                }}
+              >
+                {factoryTrackingLoading ? "Yük aranıyor..." : "Yükü Sorgula"}
+              </button>
+            </form>
+
+            {factoryTracking && (
+              <div style={{ marginTop: "25px", color: "#172033" }}>
+                <div style={{
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "9px",
+                  padding: "16px",
+                  marginBottom: "16px"
+                }}>
                   <div style={{
                     display: "flex",
-                    alignItems: "center",
+                    justifyContent: "space-between",
                     flexWrap: "wrap",
-                    gap: "10px",
-                    marginTop: "12px"
+                    gap: "10px"
                   }}>
-                    <strong style={{ color: "#fbbf24", userSelect: "text" }}>
-                      Yük No: {load.load_number || "Numara yok"}
-                    </strong>
-                    {load.load_number && (
-                      <button
-                        type="button"
-                        onClick={async event => {
-                          event.stopPropagation();
-                          try {
-                            await navigator.clipboard.writeText(String(load.load_number));
-                            alert("Yük numarası kopyalandı: " + load.load_number);
-                          } catch {
-                            alert("Kopyalama başarısız. Numarayı seçip Ctrl+C ile kopyalayabilirsiniz.");
-                          }
-                        }}
-                        style={{
-                          padding: "7px 11px",
-                          background: "#2456a6",
-                          color: "#ffffff",
-                          border: 0,
-                          borderRadius: "6px",
-                          cursor: "pointer"
-                        }}
-                      >
-                        Yük No Kopyala
-                      </button>
-                    )}
+                    <strong>{factoryTracking.load.load_number}</strong>
+                    <span style={{
+                      color: "#8a6418",
+                      fontWeight: "bold",
+                      fontSize: "13px"
+                    }}>
+                      {factoryStatusLabels[factoryTracking.load.status] || factoryTracking.load.status}
+                    </span>
                   </div>
-        </form>
+                  <div style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                    gap: "15px",
+                    marginTop: "18px",
+                    fontSize: "13px"
+                  }}>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Araç plakası</div>
+                      <strong>{factoryTracking.vehicle?.plate_number || "Henüz atanmadı"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Dorse plakası</div>
+                      <strong>{factoryTracking.vehicle?.trailer_plate || "Bilgi yok"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Sürücü</div>
+                      <strong>{factoryTracking.driver?.full_name || "Henüz atanmadı"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Yük türü</div>
+                      <strong>{factoryTracking.load.cargo_type || factoryTracking.load.cargo_description || "Bilgi yok"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Tonaj</div>
+                      <strong>{factoryTracking.load.tonnage != null ? `${factoryTracking.load.tonnage} ton` : "Bilgi yok"}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+                  gap: "12px",
+                  marginBottom: "18px",
+                  fontSize: "13px"
+                }}>
+                  <div style={{ padding: "13px", background: "#f8fafc", borderRadius: "8px" }}>
+                    <strong style={{ color: "#64748b" }}>Yükleme adresi</strong>
+                    <p style={{ marginBottom: 0 }}>
+                      {factoryTracking.load.pickup_address || "Bilgi yok"}
+                      {factoryTracking.load.pickup_city ? `, ${factoryTracking.load.pickup_city}` : ""}
+                    </p>
+                  </div>
+                  <div style={{ padding: "13px", background: "#f8fafc", borderRadius: "8px" }}>
+                    <strong style={{ color: "#64748b" }}>Teslimat adresi</strong>
+                    <p style={{ marginBottom: 0 }}>
+                      {factoryTracking.load.delivery_address || "Bilgi yok"}
+                      {factoryTracking.load.delivery_city ? `, ${factoryTracking.load.delivery_city}` : ""}
+                    </p>
+                  </div>
+                </div>
+
+                {factoryGps ? (
+                  <div style={{ marginBottom: "20px" }}>
+                    <h3 style={{ fontSize: "16px" }}>Araç GPS Konumu</h3>
+                    <VehicleTrackingMap locations={factoryMapLocations} />
+                    <p style={{ color: "#64748b", fontSize: "12px" }}>
+                      Son GPS sinyali: {factoryGps.recorded_at
+                        ? new Date(factoryGps.recorded_at).toLocaleString("tr-TR")
+                        : "Zaman bilgisi yok"}
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{
+                    padding: "13px",
+                    background: "#fff8e8",
+                    color: "#805d19",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    marginBottom: "18px"
+                  }}>
+                    Şu anda görüntülenebilir GPS konumu bulunmuyor. Sürücünün konum paylaşımı kapalı olabilir veya henüz konum kaydı oluşmamış olabilir.
+                  </div>
+                )}
+
+                <div>
+                  <h3 style={{ fontSize: "16px" }}>Onaylanmış Taşıma Belgeleri</h3>
+                  {factoryTracking.documents?.length ? (
+                    <div style={{ display: "grid", gap: "9px" }}>
+                      {factoryTracking.documents.map(document => (
+                        <a
+                          key={document.id}
+                          href={document.signed_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{
+                            display: "block",
+                            padding: "12px",
+                            border: "1px solid #e2e8f0",
+                            borderRadius: "8px",
+                            color: "#2456a6",
+                            textDecoration: "none",
+                            fontSize: "13px"
+                          }}
+                        >
+                          {evidenceLabels[document.evidence_type] || "Taşıma belgesi"} – Belgeyi görüntüle
+                        </a>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ color: "#64748b", fontSize: "13px" }}>
+                      Henüz görüntülenebilir, yönetici tarafından onaylanmış belge bulunmuyor.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -1431,7 +1884,9 @@ const inputStyle = {
               setShowForm(false);
             }}
             style={{
-              display: "block",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
               width: "100%",
               padding: "13px",
               marginBottom: "6px",
@@ -1443,7 +1898,25 @@ const inputStyle = {
               background: activePage === item ? "#2456a6" : "transparent"
             }}
           >
-            {item}
+            <span>{item}</span>
+            {item === "Belgeler" && documents.length > 0 && (
+              <span style={{
+                minWidth: "24px",
+                height: "24px",
+                padding: "0 6px",
+                borderRadius: "50px",
+                background: "#dc2626",
+                color: "#ffffff",
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "12px",
+                fontWeight: 800,
+                boxSizing: "border-box"
+              }}>
+                {documents.length}
+              </span>
+            )}
           </button>
         ))}
 
@@ -1609,6 +2082,18 @@ const inputStyle = {
                     />
                   </label>
                 </div>
+
+                <label style={{ ...labelStyle, display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={quickpayEnabled}
+                    onChange={event => setQuickpayEnabled(event.target.checked)}
+                    disabled={editingId !== null}
+                  />
+                  <span>
+                    QuickPay (%6,5 indirim) — {quickpayEnabled ? "AÇIK" : "KAPALI"}
+                  </span>
+                </label>
 
                 <label style={labelStyle}>
                   Yük detayları
@@ -2532,6 +3017,41 @@ const inputStyle = {
               </div>
             )}
           </div>
+        ) : activePage === "Boş Araç Bildirimleri" ? (
+          <div style={{ padding: "20px" }}>
+            <h2 style={{ color: "#D9A441", marginBottom: "6px" }}>Boş Araç Bildirimleri</h2>
+            <p style={{ color: "#94a3b8", marginTop: 0 }}>Firmaların bildirdiği tahmini araç müsaitlik tarihleri.</p>
+            {availabilityLoading ? (
+              <p>Bildirimler yükleniyor...</p>
+            ) : availabilityError ? (
+              <p style={{ color: "#ef4444" }}>{availabilityError}</p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}>
+                  <thead>
+                    <tr style={{ background: "#D9A441", color: "#172033", textAlign: "left" }}>
+                      {["Plaka", "Firma", "Ülke", "Şehir", "Tahmini Müsaitlik Tarihi"].map(title => (
+                        <th key={title} style={{ padding: "13px 12px" }}>{title}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {availabilityReports.length === 0 ? (
+                      <tr><td colSpan={5} style={{ padding: "20px", textAlign: "center" }}>Henüz boş araç bildirimi bulunmuyor.</td></tr>
+                    ) : availabilityReports.map(report => (
+                      <tr key={report.id} style={{ borderBottom: "1px solid #334155" }}>
+                        <td style={{ padding: "13px 12px", fontWeight: 700 }}>{report.plate_number}</td>
+                        <td style={{ padding: "13px 12px" }}>{report.company_name}</td>
+                        <td style={{ padding: "13px 12px" }}>{report.country}</td>
+                        <td style={{ padding: "13px 12px" }}>{report.city}</td>
+                        <td style={{ padding: "13px 12px" }}>{report.available_date ? new Date(report.available_date + "T00:00:00").toLocaleDateString("tr-TR") : "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         ) : activePage === "Genel Bakış" ? (
           (() => {
             const activeStatuses = ["assigned", "accepted", "loading", "in_transit"];
@@ -2910,7 +3430,7 @@ const inputStyle = {
                     }}>
                       <thead>
                         <tr style={{ background: "#f1f5f9" }}>
-                          {["Firma", "Yetkili", "E-posta / Telefon", "Araç", "Aktif sürücü", "Onay durumu", "Kayıt tarihi"].map(title => (
+                          {["Firma", "Yetkili", "E-posta / Telefon", "Araç", "Aktif sürücü", "Seviye", "Onay durumu", "Kayıt tarihi"].map(title => (
                             <th key={title} style={{
                               padding: "14px 12px",
                               color: "#475569",
@@ -2960,6 +3480,13 @@ const inputStyle = {
                               </td>
                               <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4", textAlign: "center", fontWeight: 600 }}>
                                 {company.driver_count ?? 0}
+                              </td>
+                              <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                <select value={company.carrier_level ?? 1} onChange={event => updateCarrierLevel(company.id, event.target.value)} style={{ padding: "7px", borderRadius: "8px", border: "1px solid #cbd5e1" }}>
+                                  <option value="1">Seviye 1</option>
+                                  <option value="2">Seviye 2</option>
+                                  <option value="3">Seviye 3</option>
+                                </select>
                               </td>
                               <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>
                                 <span style={{
@@ -3126,6 +3653,72 @@ const inputStyle = {
                 )}
 
                 {activePage === "Araçlar" && !resourcesLoading && !resourcesError && (
+                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "12px", padding: "18px", marginBottom: "16px", boxShadow: "0 2px 8px rgba(15,23,42,0.04)" }}>
+                    <h3 style={{ margin: "0 0 14px", color: "#1e293b" }}>Plakaya Göre Araç ve Yük Sorgulama</h3>
+                    <form
+                      onSubmit={event => {
+                        event.preventDefault();
+                        setSearchedVehiclePlate(vehiclePlateSearch.trim());
+                      }}
+                      style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}
+                    >
+                      <input
+                        value={vehiclePlateSearch}
+                        onChange={event => setVehiclePlateSearch(event.target.value)}
+                        placeholder="Araç plakasını girin"
+                        style={{ flex: "1 1 260px", minWidth: 0, padding: "12px 14px", border: "1px solid #cbd5e1", borderRadius: "8px", fontSize: "14px" }}
+                      />
+                      <button type="submit" style={{ padding: "12px 24px", border: 0, borderRadius: "8px", background: "#D9A441", color: "#172033", fontWeight: 800, cursor: "pointer" }}>
+                        Ara
+                      </button>
+                    </form>
+
+                    {searchedVehiclePlate && (() => {
+                      const normalizePlate = value => (value || "").toLocaleUpperCase("tr-TR").replace(/\s+/g, "");
+                      const foundVehicle = vehicles.find(vehicle =>
+                        normalizePlate(vehicle.plate_number) === normalizePlate(searchedVehiclePlate)
+                      );
+
+                      return (
+                        <div style={{ overflowX: "auto", marginTop: "18px" }}>
+                          {foundVehicle ? (
+                            <table style={{ width: "100%", minWidth: "600px", borderCollapse: "collapse", textAlign: "left" }}>
+                              <thead>
+                                <tr style={{ background: "#f1f5f9" }}>
+                                  {["LUN Yük No", "Araç plakası", "Bağlı firma", "Yük durumu"].map(label => (
+                                    <th key={label} style={{ padding: "13px 12px", fontSize: "12px", color: "#475569", borderBottom: "1px solid #e2e8f0" }}>{label}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.active_load_number || "Yük Yok"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.plate_number || "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.company_name || "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, color: foundVehicle.has_active_load ? "#15803d" : "#b45309", borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.has_active_load ? "Yük Var" : "Boşta"}
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          ) : (
+                            <p style={{ margin: 0, padding: "12px", color: "#b42318", fontWeight: 600 }}>
+                              Bu plakaya ait kayıtlı araç bulunamadı.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {activePage === "Araçlar" && !resourcesLoading && !resourcesError && (
                   <div style={{
                     background: "#fff",
                     border: "1px solid #e2e8f0",
@@ -3238,20 +3831,366 @@ const inputStyle = {
                 )}
 
                 {activePage === "Belgeler" && !resourcesLoading && !resourcesError && (
-                  documents.length === 0 ? <p>Onay bekleyen belge bulunmuyor.</p> :
-                  documents.map(document => (
-                    <div key={document.id} style={{ border: "1px solid #ddd", borderRadius: "10px", padding: "16px", marginBottom: "12px" }}>
-                      <h3>{document.load_number}</h3>
-                      <p>Sürücü: {document.driver_name}</p>
-                      <p>Aşama: {document.stage}</p>
-                      <p>Belge türü: {document.evidence_type}</p>
-                      <p>Dosya yolu: {document.file_path}</p>
-                      <p>Yüklenme: {document.uploaded_at ? new Date(document.uploaded_at).toLocaleString("tr-TR") : "-"}</p>
-                      {document.invoice_amount != null && (
-                        <p>Fatura tutarı: {document.invoice_amount} {document.invoice_currency || ""}</p>
-                      )}
+                  <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+                    <div style={{
+                      background: "#fff",
+                      border: "1px solid #e2e8f0",
+                      borderRadius: "12px",
+                      padding: "16px 18px"
+                    }}>
+                      <h3 style={{ margin: 0 }}>Onay Bekleyen Evraklar ({documents.length})</h3>
+                      <p style={{ color: "#64748b", margin: "6px 0 0", fontSize: "13px" }}>
+                        Evraklar ilgili yükün altında listelenir. Bir evrakı onaylamak diğer evrakların durumunu değiştirmez.
+                      </p>
                     </div>
-                  ))
+
+                    {documents.length === 0 ? (
+                      <div style={{
+                        background: "#fff",
+                        border: "1px solid #e2e8f0",
+                        borderRadius: "12px",
+                        padding: "24px",
+                        color: "#64748b"
+                      }}>
+                        Onay bekleyen belge bulunmuyor.
+                      </div>
+                    ) : (
+                      Object.entries(documents.reduce((groups, document) => {
+                        const key = document.load_id || document.id;
+                        if (!groups[key]) groups[key] = [];
+                        groups[key].push(document);
+                        return groups;
+                      }, {})).map(([loadId, group]) => {
+                        const load = group[0];
+                        return (
+                          <div key={loadId} style={{
+                            background: "#fff",
+                            border: "1px solid #e2e8f0",
+                            borderRadius: "12px",
+                            overflow: "hidden"
+                          }}>
+                            <div style={{
+                              padding: "16px 18px",
+                              background: "#fff8e7",
+                              borderBottom: "1px solid #f1dfb3"
+                            }}>
+                              <div style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                flexWrap: "wrap",
+                                gap: "10px"
+                              }}>
+                                <strong style={{ fontSize: "17px", color: "#7c5200" }}>
+                                  {load.load_number}
+                                </strong>
+                                <span style={{
+                                  background: "#fef3c7",
+                                  color: "#92400e",
+                                  borderRadius: "20px",
+                                  padding: "5px 10px",
+                                  fontSize: "12px",
+                                  fontWeight: 700
+                                }}>
+                                  {group.length} bekleyen evrak
+                                </span>
+                              </div>
+
+                              <div style={{
+                                display: "grid",
+                                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                                gap: "10px",
+                                marginTop: "14px",
+                                fontSize: "13px",
+                                color: "#334155"
+                              }}>
+                                <div><strong>Araç plakası:</strong><br />{load.vehicle_plate}</div>
+                                <div><strong>Dorse plakası:</strong><br />{load.trailer_plate || "-"}</div>
+                                <div><strong>Taşıyıcı firma:</strong><br />{load.company_name}</div>
+                                <div><strong>Sürücü:</strong><br />{load.driver_name}</div>
+                                <div><strong>Yükleme:</strong><br />{load.pickup_address}</div>
+                                <div><strong>Teslimat:</strong><br />{load.delivery_address}</div>
+                                <div><strong>Tonaj:</strong><br />{load.tonnage != null ? `${load.tonnage} ton` : "-"}</div>
+                                <div><strong>Yük türü:</strong><br />{load.cargo_type}</div>
+                                <div><strong>Navlun:</strong><br />{load.agreed_price != null ? `${Number(load.agreed_price).toLocaleString("tr-TR")} ${load.currency}` : "-"}</div>
+                                <div><strong>Taşıma durumu:</strong><br />{load.load_status}</div>
+                              </div>
+                            </div>
+
+                            <div style={{ overflowX: "auto" }}>
+                              <table style={{
+                                width: "100%",
+                                minWidth: "720px",
+                                borderCollapse: "collapse",
+                                textAlign: "left"
+                              }}>
+                                <thead>
+                                  <tr style={{ background: "#f8fafc" }}>
+                                    {["Aşama", "Belge türü", "Yüklenme tarihi", "Ek bilgi", "İşlem"].map(label => (
+                                      <th key={label} style={{
+                                        padding: "12px",
+                                        fontSize: "12px",
+                                        color: "#475569",
+                                        borderBottom: "1px solid #e2e8f0"
+                                      }}>{label}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {group.map(document => (
+                                    <tr key={document.id}>
+                                      <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                        {document.stage || "-"}
+                                      </td>
+                                      <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", fontWeight: 700 }}>
+                                        {document.evidence_type || "-"}
+                                      </td>
+                                      <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>
+                                        {document.uploaded_at ? new Date(document.uploaded_at).toLocaleString("tr-TR") : "-"}
+                                      </td>
+                                      <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                        {document.invoice_amount != null
+                                          ? `${document.invoice_amount} ${document.invoice_currency || ""}`
+                                          : "-"}
+                                      </td>
+                                      <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setDocumentReviewReason("");
+                                            setDocumentReviewError("");
+                                            openTrackingEvidence(document);
+                                          }}
+                                          style={{
+                                            background: "#d9a441",
+                                            color: "#1f2937",
+                                            border: 0,
+                                            borderRadius: "7px",
+                                            padding: "9px 13px",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                            whiteSpace: "nowrap"
+                                          }}
+                                        >
+                                          Evrakı incele
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+
+                    {selectedEvidence && (
+                      <div
+                        onClick={() => {
+                          if (documentReviewSaving) return;
+                          setSelectedEvidence(null);
+                          setEvidencePreviewUrl("");
+                          setDocumentReviewReason("");
+                          setDocumentReviewError("");
+                        }}
+                        style={{
+                          position: "fixed",
+                          inset: 0,
+                          zIndex: 3000,
+                          background: "rgba(8, 15, 28, 0.96)",
+                          display: "flex",
+                          flexDirection: "column",
+                          padding: "16px",
+                          boxSizing: "border-box"
+                        }}
+                      >
+                        <div
+                          onClick={event => event.stopPropagation()}
+                          style={{
+                            width: "100%",
+                            height: "100%",
+                            minHeight: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "12px",
+                            color: "#fff"
+                          }}
+                        >
+                          <div style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: "12px",
+                            borderBottom: "1px solid #334155",
+                            paddingBottom: "12px"
+                          }}>
+                            <div>
+                              <strong style={{ fontSize: "17px" }}>
+                                {selectedEvidence.load_number} · {selectedEvidence.evidence_type}
+                              </strong>
+                              <div style={{ color: "#cbd5e1", fontSize: "12px", marginTop: "4px" }}>
+                                {selectedEvidence.vehicle_plate} · {selectedEvidence.company_name} · {selectedEvidence.driver_name}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={documentReviewSaving}
+                              onClick={() => {
+                                setSelectedEvidence(null);
+                                setEvidencePreviewUrl("");
+                                setDocumentReviewReason("");
+                                setDocumentReviewError("");
+                              }}
+                              style={{
+                                background: "#475569",
+                                color: "#fff",
+                                border: 0,
+                                borderRadius: "7px",
+                                padding: "10px 16px",
+                                cursor: "pointer"
+                              }}
+                            >
+                              Kapat
+                            </button>
+                          </div>
+
+                          <div style={{
+                            flex: 1,
+                            minHeight: "180px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            overflow: "hidden",
+                            background: "#0f172a",
+                            borderRadius: "8px"
+                          }}>
+                            {evidencePreviewLoading ? (
+                              <p>Evrak güvenli şekilde açılıyor...</p>
+                            ) : evidencePreviewError ? (
+                              <p style={{ color: "#fca5a5" }}>{evidencePreviewError}</p>
+                            ) : evidencePreviewUrl ? (
+                              /\.(png|jpe?g|gif|webp|bmp)$/i.test(selectedEvidence.file_path) ? (
+                                <div style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  overflow: "auto",
+                                  display: "grid",
+                                  placeItems: "center"
+                                }}>
+                                  <img
+                                    src={evidencePreviewUrl}
+                                    alt="Yük evrakı"
+                                    style={{
+                                      maxWidth: "100%",
+                                      maxHeight: "100%",
+                                      objectFit: "contain"
+                                    }}
+                                  />
+                                </div>
+                              ) : /\.pdf$/i.test(selectedEvidence.file_path) ? (
+                                <iframe
+                                  title="Yük evrakı PDF"
+                                  src={evidencePreviewUrl}
+                                  style={{
+                                    width: "100%",
+                                    height: "100%",
+                                    border: 0,
+                                    background: "#fff"
+                                  }}
+                                />
+                              ) : (
+                                <a
+                                  href={evidencePreviewUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ color: "#93c5fd" }}
+                                >
+                                  Dosyayı yeni sekmede aç / indir
+                                </a>
+                              )
+                            ) : null}
+                          </div>
+
+                          <div style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(220px, 1fr) auto auto",
+                            gap: "10px",
+                            alignItems: "end"
+                          }}>
+                            <div>
+                              <label style={{
+                                display: "block",
+                                fontSize: "12px",
+                                color: "#cbd5e1",
+                                marginBottom: "6px"
+                              }}>
+                                Ret gerekçesi (ret için zorunlu)
+                              </label>
+                              <textarea
+                                value={documentReviewReason}
+                                onChange={event => setDocumentReviewReason(event.target.value)}
+                                placeholder="Eksik veya hatalı belge açıklaması..."
+                                rows={2}
+                                disabled={documentReviewSaving}
+                                style={{
+                                  width: "100%",
+                                  boxSizing: "border-box",
+                                  resize: "vertical",
+                                  borderRadius: "7px",
+                                  border: "1px solid #475569",
+                                  background: "#1e293b",
+                                  color: "#fff",
+                                  padding: "10px"
+                                }}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={documentReviewSaving || evidencePreviewLoading || !evidencePreviewUrl}
+                              onClick={() => reviewLoadEvidence(selectedEvidence.id, "rejected")}
+                              style={{
+                                background: "#b42318",
+                                color: "#fff",
+                                border: 0,
+                                borderRadius: "7px",
+                                padding: "12px 18px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                opacity: documentReviewSaving || evidencePreviewLoading || !evidencePreviewUrl ? 0.55 : 1
+                              }}
+                            >
+                              {documentReviewSaving ? "Kaydediliyor..." : "Reddet"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={documentReviewSaving || evidencePreviewLoading || !evidencePreviewUrl}
+                              onClick={() => reviewLoadEvidence(selectedEvidence.id, "approved")}
+                              style={{
+                                background: "#15803d",
+                                color: "#fff",
+                                border: 0,
+                                borderRadius: "7px",
+                                padding: "12px 18px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                opacity: documentReviewSaving || evidencePreviewLoading || !evidencePreviewUrl ? 0.55 : 1
+                              }}
+                            >
+                              {documentReviewSaving ? "Kaydediliyor..." : "Onayla"}
+                            </button>
+                          </div>
+
+                          {documentReviewError && (
+                            <p style={{ color: "#fca5a5", margin: 0, fontSize: "13px" }}>
+                              {documentReviewError}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {activePage === "Ödemeler" && !resourcesLoading && !resourcesError && (
@@ -3281,7 +4220,7 @@ const inputStyle = {
                       }}>
                         <thead>
                           <tr style={{ background: "#f1f5f9" }}>
-                            {["Yük numarası", "Firma", "Ödeme tutarı", "Durum", "Ödeme tarihi"].map(label => (
+                            {["Yük numarası", "Firma", "Ödeme türü", "Ödeme tutarı", "Durum", "Vade tarihi", "Ödeme tarihi"].map(label => (
                               <th key={label} style={{
                                 padding: "13px 12px",
                                 fontSize: "12px",
@@ -3360,4 +4299,49 @@ const inputStyle = {
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error("Lunaris panel render hatası:", error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{
+          padding: "30px",
+          margin: "30px",
+          background: "#fff1f0",
+          color: "#991b1b",
+          border: "1px solid #fca5a5",
+          borderRadius: "12px",
+          fontFamily: "Arial, sans-serif",
+          overflowWrap: "anywhere"
+        }}>
+          <h2>Panel açılırken hata oluştu</h2>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {this.state.error.stack || this.state.error.message || String(this.state.error)}
+          </pre>
+          <p>Bu hata mesajını bana gönder.</p>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <AppErrorBoundary>
+    <App />
+  </AppErrorBoundary>
+);
