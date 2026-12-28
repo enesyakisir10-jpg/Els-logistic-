@@ -45,7 +45,7 @@ const content = {
         subtitle: '(Sözleşmeli)',
         items: [
           'Plaka bazlı sabit hat',
-          '15 gün veya sözleşmeye özel plan',
+          '30 gün standart ödeme vadesi',
           'Yük garantisi ve atama önceliği',
           'Quick Pay (En düşük kesinti / özel oran)*',
           'Bakım Hakkı: Doğrudan aktif (Hakedişten düşülür)',
@@ -55,6 +55,7 @@ const content = {
     ],
     importantTitle: 'ÖNEMLİ BİLGİLER VE ÇALIŞMA KOŞULLARI',
     important: [
+      'QuickPay Açılışı: QuickPay ödeme sistemi 15 Şubat 2027 tarihinde kullanıma açılacaktır.',
       'Quick Pay Kapsamı: 4 günde ödeme seçeneği %6,5 kesinti ile uygulanır ve yalnızca Avrupa’dan alınan yükler için geçerlidir.',
       'Bakım Hakkı: Taşıyıcının içerideki hakediş tutarı kadar bakım yaptırabilmesini sağlar ve tutar hakedişten mahsup edilir.',
       'Lojistik faaliyetimiz devam etmekte olup, dijital yük-evrak eşleştirme sistemimizle hizmet vermekteyiz.',
@@ -99,7 +100,7 @@ const content = {
         subtitle: '(Contract-Based)',
         items: [
           'Fixed route based on vehicle registration plate',
-          '15 days or a plan tailored to the contract',
+          '30-day standard payment term',
           'Load guarantee and assignment priority',
           'Quick Pay (lowest deduction / special rate)*',
           'Maintenance Right: Active immediately (deducted from receivables)',
@@ -109,6 +110,7 @@ const content = {
     ],
     importantTitle: 'IMPORTANT INFORMATION AND WORKING CONDITIONS',
     important: [
+      'QuickPay Launch: The QuickPay payment system will become available on February 15, 2027.',
       'Quick Pay Scope: The 4-day payment option is subject to a 6.5% deduction and is valid only for loads picked up in Europe.',
       'Maintenance Right: Allows the carrier to receive maintenance up to the amount of outstanding receivables; the cost is deducted from receivables.',
       'Our logistics operations are ongoing, and we provide services through our digital load-document matching system.',
@@ -153,7 +155,7 @@ const content = {
         subtitle: '(Pe bază de contract)',
         items: [
           'Rută fixă pe baza numărului de înmatriculare',
-          '15 zile sau plan special conform contractului',
+          'Termen standard de plată de 30 de zile',
           'Garanția încărcăturilor și prioritate la alocare',
           'Quick Pay (cel mai mic comision / tarif special)*',
           'Drept de întreținere: activ direct (se deduce din suma de încasat)',
@@ -163,6 +165,7 @@ const content = {
     ],
     importantTitle: 'INFORMAȚII IMPORTANTE ȘI CONDIȚII DE COLABORARE',
     important: [
+      'Lansare QuickPay: Sistemul de plată QuickPay va deveni disponibil la 15 februarie 2027.',
       'Condiții Quick Pay: Opțiunea de plată în 4 zile se aplică cu un comision de 6,5% și este valabilă numai pentru încărcăturile preluate din Europa.',
       'Drept de întreținere: Permite efectuarea întreținerii în limita sumei de încasat disponibile, iar costul se deduce din aceasta.',
       'Activitatea noastră logistică este în desfășurare și oferim servicii prin sistemul nostru digital de asociere a încărcăturilor cu documentele.',
@@ -207,7 +210,7 @@ const content = {
         subtitle: '(По договор)',
         items: [
           'Фиксиран маршрут според регистрационния номер',
-          '15 дни или специален план според договора',
+          'Стандартен срок на плащане от 30 дни',
           'Гарантирани товари и приоритет при разпределение',
           'Quick Pay (най-ниска удръжка / специална ставка)*',
           'Право на поддръжка: активно директно (приспада се от дължимото възнаграждение)',
@@ -217,6 +220,7 @@ const content = {
     ],
     importantTitle: 'ВАЖНА ИНФОРМАЦИЯ И УСЛОВИЯ НА РАБОТА',
     important: [
+      'Стартиране на QuickPay: Системата за плащане QuickPay ще бъде достъпна от 15 февруари 2027 г.',
       'Условия за Quick Pay: Плащането до 4 дни се прилага с удръжка от 6,5% и е валидно само за товари, взети от Европа.',
       'Право на поддръжка: Позволява извършване на поддръжка до размера на наличното дължимо възнаграждение, като сумата се приспада от него.',
       'Логистичната ни дейност продължава и предоставяме услуги чрез нашата дигитална система за съпоставяне на товари и документи.',
@@ -261,7 +265,7 @@ const content = {
         subtitle: '(Na podstawie umowy)',
         items: [
           'Stała trasa przypisana do numeru rejestracyjnego',
-          '15 dni lub indywidualny plan zgodny z umową',
+          'Standardowy termin płatności wynoszący 30 dni',
           'Gwarancja ładunków i priorytet przydziału',
           'Quick Pay (najniższe potrącenie / stawka specjalna)*',
           'Prawo do serwisu: aktywne od razu (potrącane z należnego wynagrodzenia)',
@@ -271,6 +275,7 @@ const content = {
     ],
     importantTitle: 'WAŻNE INFORMACJE I WARUNKI WSPÓŁPRACY',
     important: [
+      'Uruchomienie QuickPay: System płatności QuickPay będzie dostępny od 15 lutego 2027 r.',
       'Zakres Quick Pay: Opcja płatności w ciągu 4 dni wiąże się z potrąceniem 6,5% i dotyczy wyłącznie ładunków odbieranych z Europy.',
       'Prawo do serwisu: Umożliwia wykonanie obsługi serwisowej do wysokości dostępnego należnego wynagrodzenia; koszt jest od niego potrącany.',
       'Nasza działalność logistyczna jest kontynuowana, a usługi świadczymy za pomocą cyfrowego systemu dopasowywania ładunków i dokumentów.',

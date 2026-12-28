@@ -93,6 +93,7 @@ type AdminCompany = {
   company_email: string | null;
   company_phone: string | null;
   approval_status: string;
+  carrier_level: number;
   owner_name: string;
   vehicle_count: number;
   driver_count: number;
@@ -878,7 +879,7 @@ export default function AdminScreen() {
 
     const [companyResult, profileResult, vehicleResult, driverResult] = await Promise.all([
       supabase.from('carrier_companies').select(
-        'id, owner_profile_id, company_name, company_email, company_phone, approval_status'
+        'id, owner_profile_id, company_name, company_email, company_phone, approval_status, carrier_level'
       ).order('created_at', { ascending: false }),
       supabase.from('profiles').select('id, full_name'),
       supabase.from('vehicles').select('id, company_id'),
@@ -1462,7 +1463,7 @@ export default function AdminScreen() {
                       s.card,
                       { borderWidth: 2, borderColor: selectedCompanyId === company.id ? '#D9A441' : '#E2E6ED' }
                     ]}
-                    onPress={() => setSelectedCompanyId(company.id)}
+                    onPress={() => { setSelectedCompanyId(company.id); setStandardMaturityDays(company.carrier_level === 3 ? '30' : ''); }}
                   >
                     <Text style={s.cardTitle}>{company.company_name}</Text>
                     <Text style={s.muted}>{company.owner_name}</Text>
@@ -1481,7 +1482,7 @@ export default function AdminScreen() {
                 <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
                 <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
                 <TextInput style={s.input} placeholder="Navlun fiyatı (EUR) *" value={loadPrice} onChangeText={setLoadPrice} keyboardType="decimal-pad" />
-                <TextInput style={s.input} placeholder="Standart vade (gün) — örn. 33" value={standardMaturityDays} onChangeText={setStandardMaturityDays} keyboardType="number-pad" />
+                <TextInput style={s.input} placeholder={approvedCompanies.find(company => company.id === selectedCompanyId)?.carrier_level === 3 ? "Seviye 3 · 30 gün" : "Standart vade (gün) — örn. 33"} value={standardMaturityDays} onChangeText={setStandardMaturityDays} keyboardType="number-pad" />
                 {loadPrice.trim() !== '' && Number.isFinite(Number(loadPrice)) && Number(loadPrice) > 0 && (
                   <View style={[s.card, { marginTop: 0, marginBottom: 10 }]}>
                     <Text style={s.detail}>Standart ödeme: {Number(loadPrice).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR</Text>

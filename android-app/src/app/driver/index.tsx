@@ -9,6 +9,7 @@ import { useTranslations } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import LanguageSelector from '../../components/LanguageSelector';
 import TutorialGuide from '../../components/TutorialGuide';
+import PanelDrawer from '../../components/PanelDrawer';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -128,6 +129,8 @@ export default function DriverScreen() {
   const [trackingBusy, setTrackingBusy] = useState(false);
   const [trackingMode, setTrackingMode] = useState<'manual' | 'auto' | null>(null);
   const [trackingModeLoaded, setTrackingModeLoaded] = useState(false);
+  const [drawerVisible, setDrawerVisible] = useState(false);
+  const [showLoyaltyDetails, setShowLoyaltyDetails] = useState(false);
 
   const fetchLoads = useCallback(async () => {
     setError('');
@@ -590,6 +593,9 @@ export default function DriverScreen() {
   return (
     <View style={s.container}>
       <View style={s.header}>
+        <Pressable style={s.menuButton} onPress={() => setDrawerVisible(true)}>
+          <Text style={s.menuButtonText}>☰</Text>
+        </Pressable>
         <View style={s.brandRow}>
           <Text style={s.brand}>LUNARIS GROUP</Text>
           <Image
@@ -964,6 +970,57 @@ export default function DriverScreen() {
           <Text style={s.refreshText}>{t.refreshLoads}</Text>
         </Pressable>
       </ScrollView>
+
+      <PanelDrawer
+        visible={drawerVisible}
+        onClose={() => setDrawerVisible(false)}
+        onAnnouncements={() => router.push('/carrier/announcements')}
+        onLoyaltyProgram={() => router.push('/carrier/announcements')}
+        onLoyaltyProgress={() => setShowLoyaltyDetails(true)}
+      />
+
+      <Modal
+        visible={showLoyaltyDetails}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowLoyaltyDetails(false)}
+      >
+        <View style={s.modalBackdrop}>
+          <View style={s.loyaltyModalCard}>
+            <Text style={s.loyaltyTitle}>Sadakat İlerlemesi</Text>
+            {loyaltyLoading ? (
+              <ActivityIndicator color="#D9A441" />
+            ) : !vehicleLoyalty ? (
+              <Text style={s.loyaltyInfo}>Aktif araç sadakat bilgisi bulunamadı.</Text>
+            ) : (
+              <>
+                <Text style={s.loyaltyCount}>
+                  {vehicleLoyalty.plate_number} · {vehicleLoyalty.completed_load_count} / 20 tamamlanan taşıma
+                </Text>
+                <View style={s.loyaltyTrack}>
+                  <View
+                    style={[
+                      s.loyaltyProgress,
+                      { width: `${vehicleLoyalty.progress_count * 5}%` },
+                    ]}
+                  />
+                </View>
+                <Text style={vehicleLoyalty.is_eligible ? s.loyaltySuccess : s.loyaltyInfo}>
+                  {vehicleLoyalty.is_eligible
+                    ? 'Sadakat hedefi tamamlandı.'
+                    : `Hedefe ulaşmak için ${20 - vehicleLoyalty.completed_load_count} taşıma kaldı.`}
+                </Text>
+              </>
+            )}
+            <Pressable
+              style={s.historyCloseButton}
+              onPress={() => setShowLoyaltyDetails(false)}
+            >
+              <Text style={s.uploadButtonText}>KAPAT</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -971,7 +1028,22 @@ export default function DriverScreen() {
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFFFFF' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  header: { backgroundColor: '#FFFFFF', paddingTop: 58, paddingBottom: 20, paddingHorizontal: 22, borderBottomWidth: 1, borderBottomColor: '#E8EDF2' },
+  header: { backgroundColor: '#FFFFFF', paddingTop: 58, paddingBottom: 20, paddingHorizontal: 22, paddingLeft: 64, borderBottomWidth: 1, borderBottomColor: '#E8EDF2' },
+  menuButton: {
+    position: 'absolute',
+    left: 16,
+    top: 48,
+    zIndex: 5,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#F2F5F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuButtonText: { color: '#10243E', fontSize: 23, fontWeight: '900' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(10,24,42,0.55)', justifyContent: 'center', padding: 20 },
+  loyaltyModalCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 20, gap: 14 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandLogo: { width: 34, height: 34 },
   brand: { color: '#10243E', fontSize: 22, fontWeight: '900', letterSpacing: 0.7 },

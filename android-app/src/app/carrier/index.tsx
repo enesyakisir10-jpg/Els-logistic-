@@ -17,6 +17,7 @@ import { useTranslations } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import LanguageSelector from '../../components/LanguageSelector';
 import TutorialGuide from '../../components/TutorialGuide';
+import PanelDrawer from '../../components/PanelDrawer';
 import * as Notifications from 'expo-notifications';
 import { WebView } from 'react-native-webview';
 
@@ -149,6 +150,7 @@ export default function CarrierScreen() {
   const [vehicleLoyalty, setVehicleLoyalty] = useState<VehicleLoyalty[]>([]);
   const [loyaltyLoading, setLoyaltyLoading] = useState(false);
   const [showLoyaltyDetails, setShowLoyaltyDetails] = useState(false);
+  const [drawerVisible, setDrawerVisible] = useState(false);
   const [selectedMaintenanceVehicleId, setSelectedMaintenanceVehicleId] = useState<string | null>(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [companyDrivers, setCompanyDrivers] = useState<CompanyDriver[]>([]);
@@ -884,6 +886,9 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
   return (
     <View style={s.container}>
       <View style={s.header}>
+        <Pressable style={s.menuButton} onPress={() => setDrawerVisible(true)}>
+          <Text style={s.menuButtonText}>☰</Text>
+        </Pressable>
         <Text style={s.brand}>LUNARIS GROUP</Text>
         <Text style={s.headerTitle}>{t.carrierPanel}</Text>
         <Text style={s.headerSub}>{t.systemSubtitle}</Text>
@@ -1958,6 +1963,14 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         </View>
       </Modal>
 
+      <PanelDrawer
+        visible={drawerVisible}
+        onClose={() => setDrawerVisible(false)}
+        onAnnouncements={() => router.push('/carrier/announcements')}
+        onLoyaltyProgram={() => router.push('/carrier/announcements')}
+        onLoyaltyProgress={() => setShowLoyaltyDetails(true)}
+      />
+
       <Modal
         visible={showLoyaltyDetails}
         transparent
@@ -2176,6 +2189,19 @@ const s = StyleSheet.create({
     borderBottomColor: '#E4E9F0',
   },
   brand: { fontSize: 23, fontWeight: '900', color: '#10243E' },
+  menuButton: {
+    position: 'absolute',
+    left: 16,
+    top: 48,
+    zIndex: 5,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: '#F2F5F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuButtonText: { color: '#10243E', fontSize: 23, fontWeight: '900' },
   headerTitle: {
     fontSize: 16,
     fontWeight: '800',

@@ -371,7 +371,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           .order("created_at", { ascending: false }),
         supabase
           .from("carrier_companies")
-          .select("id, company_name, approval_status")
+          .select("id, company_name, approval_status, carrier_level")
           .eq("approval_status", "approved")
           .order("created_at", { ascending: false }),
         supabase
@@ -1030,6 +1030,15 @@ const [activePage, setActivePage] = useState("Genel Bakış");
 
   function updateField(event) {
     const { name, value } = event.target;
+    if (name === "carrierCompanyId") {
+      const selectedCompany = approvedCompanies.find(company => company.id === value);
+      setForm(previous => ({
+        ...previous,
+        carrierCompanyId: value,
+        standardMaturityDays: Number(selectedCompany?.carrier_level) === 3 ? "30" : ""
+      }));
+      return;
+    }
     setForm(previous => ({ ...previous, [name]: value }));
   }
 
@@ -2096,7 +2105,7 @@ const inputStyle = {
                   </label>
 
                   <label style={labelStyle}>
-                    Standart vade (gün)
+                    Standart vade (gün) · Seviye 3: 30 gün
                     <input
                       name="standardMaturityDays"
                       type="number"
@@ -2104,24 +2113,12 @@ const inputStyle = {
                       step="1"
                       value={form.standardMaturityDays}
                       onChange={updateField}
-                      placeholder="Örn. 33"
+                      placeholder="Örn. 15"
                       style={inputStyle}
                     />
                   </label>
 
-                  <label style={labelStyle}>
-                    Standart vade (gün)
-                    <input
-                      name="standardMaturityDays"
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.standardMaturityDays}
-                      onChange={updateField}
-                      placeholder="Örn. 33"
-                      style={inputStyle}
-                    />
-                  </label>
+
                 </div>
 
                 <label style={{ ...labelStyle, display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: "pointer" }}>
