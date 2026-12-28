@@ -221,6 +221,7 @@ export default function AdminScreen() {
   const [loadCargoDescription, setLoadCargoDescription] = useState('');
   const [loadTonnage, setLoadTonnage] = useState('');
   const [loadPrice, setLoadPrice] = useState('');
+  const [standardMaturityDays, setStandardMaturityDays] = useState('');
   const [quickpayEnabled, setQuickpayEnabled] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const approvedCompanies = companies.filter(company => company.approval_status === 'approved');
@@ -657,6 +658,7 @@ export default function AdminScreen() {
       p_customs_location: loadCustoms.trim() || null,
       p_currency: 'EUR',
       p_quickpay_enabled: quickpayEnabled,
+      p_standard_maturity_days: standardMaturityDays.trim() ? Number(standardMaturityDays) : null,
     });
 
     setLoading(false);
@@ -1383,6 +1385,7 @@ export default function AdminScreen() {
                 <TextInput style={s.input} placeholder="Yük açıklaması" value={loadCargoDescription} onChangeText={setLoadCargoDescription} multiline />
                 <TextInput style={s.input} placeholder="Tonaj (ton)" value={loadTonnage} onChangeText={setLoadTonnage} keyboardType="decimal-pad" />
                 <TextInput style={s.input} placeholder="Navlun fiyatı (EUR) *" value={loadPrice} onChangeText={setLoadPrice} keyboardType="decimal-pad" />
+                <TextInput style={s.input} placeholder="Standart vade (gün) — örn. 33" value={standardMaturityDays} onChangeText={setStandardMaturityDays} keyboardType="number-pad" />
                 {loadPrice.trim() !== '' && Number.isFinite(Number(loadPrice)) && Number(loadPrice) > 0 && (
                   <View style={[s.card, { marginTop: 0, marginBottom: 10 }]}>
                     <Text style={s.detail}>Standart ödeme: {Number(loadPrice).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR</Text>

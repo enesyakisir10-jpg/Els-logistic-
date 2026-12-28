@@ -345,7 +345,8 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     price: "",
     carrierCompanyId: "",
     pickupAt: "",
-    deliveryAt: ""
+    deliveryAt: "",
+    standardMaturityDays: ""
   });
 
   useEffect(() => {
@@ -366,7 +367,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       ] = await Promise.all([
         supabase
           .from("loads")
-          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
+          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, standard_maturity_days, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
           .order("created_at", { ascending: false }),
         supabase
           .from("carrier_companies")
@@ -1116,7 +1117,8 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           p_customs_location: form.customs || null,
           p_currency: "EUR",
           p_delivery_at: deliveryDate.toISOString(),
-          p_quickpay_enabled: quickpayEnabled
+          p_quickpay_enabled: quickpayEnabled,
+          p_standard_maturity_days: form.standardMaturityDays.trim() ? Number(form.standardMaturityDays) : null
         });
 
         if (error) throw error;
@@ -1132,7 +1134,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         refreshVehicles
       ] = await Promise.all([
         supabase.from("loads")
-          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
+          .select("id, load_number, pickup_address, delivery_address, cargo_type, cargo_description, tonnage, agreed_price, standard_maturity_days, quickpay_enabled, quickpay_price, selected_payment_type, currency, status, carrier_offer_status, carrier_company_id, driver_id, vehicle_id, rejection_reason, customs_location, pickup_at, delivery_at, created_at")
           .order("created_at", { ascending: false }),
         supabase.from("carrier_companies")
           .select("id, company_name"),
@@ -1190,7 +1192,8 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         price: "",
         carrierCompanyId: "",
         pickupAt: "",
-        deliveryAt: ""
+        deliveryAt: "",
+    standardMaturityDays: ""
       });
 
       setQuickpayEnabled(false);
@@ -2078,6 +2081,34 @@ const inputStyle = {
                       onChange={updateField}
                       required
                       placeholder="Euro"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Standart vade (gün)
+                    <input
+                      name="standardMaturityDays"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.standardMaturityDays}
+                      onChange={updateField}
+                      placeholder="Örn. 33"
+                      style={inputStyle}
+                    />
+                  </label>
+
+                  <label style={labelStyle}>
+                    Standart vade (gün)
+                    <input
+                      name="standardMaturityDays"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.standardMaturityDays}
+                      onChange={updateField}
+                      placeholder="Örn. 33"
                       style={inputStyle}
                     />
                   </label>

@@ -80,6 +80,7 @@ type Offer = {
   pickup_customs_location: string | null;
   delivery_customs_location: string | null;
   agreed_price: number;
+  standard_maturity_days: number | null;
   quickpay_enabled: boolean;
   quickpay_price: number | null;
   currency: string;
@@ -509,7 +510,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     if (quickpayAvailable) {
       Alert.alert(
         'Ödeme tercihini seç',
-        `${offer.load_number}\n\nStandart ödeme: ${Number(offer.agreed_price).toLocaleString('tr-TR')} ${offer.currency}\nQuickPay (%6,5 indirim): ${Number(offer.quickpay_price).toLocaleString('tr-TR')} ${offer.currency}`,
+        `${offer.load_number}\n\nStandart ödeme: ${Number(offer.agreed_price).toLocaleString('tr-TR')} ${offer.currency}${offer.standard_maturity_days != null ? ` — ${offer.standard_maturity_days} gün vade` : ''}\nQuickPay (%6,5 indirim): ${Number(offer.quickpay_price).toLocaleString('tr-TR')} ${offer.currency}`,
         [
           { text: t.giveUp, style: 'cancel' },
           {
@@ -1415,6 +1416,9 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                 {Number(offer.agreed_price).toLocaleString('tr-TR')} {offer.currency}
               </Text>
               <Text style={s.priceLabel}>{t.offeredFreight}</Text>
+              {offer.standard_maturity_days != null && (
+                <Text style={s.detail}>{offer.standard_maturity_days} gün vade</Text>
+              )}
               {offer.quickpay_enabled && offer.quickpay_price !== null && (
                 <View style={{ marginTop: 8, padding: 10, borderRadius: 8, backgroundColor: '#EAF7EF' }}>
                   <Text style={{ fontWeight: '700', color: '#16834A' }}>
