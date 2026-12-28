@@ -15,6 +15,10 @@ export type PendingCarrierApplication = {
     make: string;
     model: string;
     year: number | null;
+    length_mm: number;
+    width_mm: number;
+    height_mm: number;
+    pallet_capacity: number;
   }[];
 };
 

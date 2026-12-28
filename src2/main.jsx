@@ -600,7 +600,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           "id, profile_id, phone, vehicle_id, company_id, active, is_available, gps_sharing_enabled"
         ).order("created_at", { ascending: false }),
         supabase.from("vehicles").select(
-          "id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, active, company_id, assigned_driver_id"
+          "id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
         ).order("created_at", { ascending: false }),
         supabase.from("load_stage_evidence").select(
           "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason, invoice_amount, invoice_currency, invoice_matches_agreed"
@@ -756,7 +756,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           gpsResult
         ] = await Promise.all([
           supabase.from("vehicles").select(
-            "id, plate_number, trailer_plate, active, company_id, assigned_driver_id"
+            "id, plate_number, trailer_plate, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
           ),
           supabase.from("drivers").select(
             "id, profile_id, vehicle_id, company_id, active, gps_sharing_enabled"
@@ -1732,6 +1732,16 @@ const inputStyle = {
                       <strong>{factoryTracking.vehicle?.trailer_plate || "Bilgi yok"}</strong>
                     </div>
                     <div>
+                      <div style={{ color: "#64748b" }}>Kasa ölçüleri</div>
+                      <strong>{factoryTracking.vehicle?.length_mm != null && factoryTracking.vehicle?.width_mm != null && factoryTracking.vehicle?.height_mm != null
+                        ? `${(factoryTracking.vehicle.length_mm / 1000).toFixed(2)} × ${(factoryTracking.vehicle.width_mm / 1000).toFixed(2)} × ${(factoryTracking.vehicle.height_mm / 1000).toFixed(2)} m`
+                        : "Bilgi yok"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Euro palet</div>
+                      <strong>{factoryTracking.vehicle?.pallet_capacity ?? "Bilgi yok"}</strong>
+                    </div>
+                    <div>
                       <div style={{ color: "#64748b" }}>Sürücü</div>
                       <strong>{factoryTracking.driver?.full_name || "Henüz atanmadı"}</strong>
                     </div>
@@ -2627,6 +2637,10 @@ const inputStyle = {
                     <p><strong style={{ color: "#f59e0b" }}>Taşıyıcı firma:</strong> {searchedLoad.company_name || searchedVehicle?.company_name || "Kayıt yok"}</p>
                     <p><strong style={{ color: "#f59e0b" }}>Sürücü:</strong> {searchedLoad.driver_name || searchedVehicle?.driver_name || "Kayıt yok"}</p>
                     <p><strong style={{ color: "#f59e0b" }}>Araç plakası:</strong> {searchedVehicle?.plate_number || "Kayıt yok"}</p>
+                    <p><strong style={{ color: "#f59e0b" }}>Kasa ölçüleri:</strong> {searchedVehicle?.length_mm != null && searchedVehicle?.width_mm != null && searchedVehicle?.height_mm != null
+                      ? `${(searchedVehicle.length_mm / 1000).toFixed(2)} × ${(searchedVehicle.width_mm / 1000).toFixed(2)} × ${(searchedVehicle.height_mm / 1000).toFixed(2)} m`
+                      : "Kayıt yok"}</p>
+                    <p><strong style={{ color: "#f59e0b" }}>Euro palet kapasitesi:</strong> {searchedVehicle?.pallet_capacity ?? "Kayıt yok"}</p>
                   </div>
 
                   {searchedLoad.status === "in_transit" && (
@@ -3649,6 +3663,11 @@ const inputStyle = {
                                     {" "}· {v.trailerPlate || "Dorse yok"}
                                     <div style={{ fontSize: "12px", color: "#64748b" }}>
                                       {[v.make, v.model].filter(Boolean).join(" ") || "-"} · {v.capacity || "-"} ton
+                                      <div style={{ fontSize: "12px", color: "#64748b" }}>
+                                        Kasa: {v.length_mm != null && v.width_mm != null && v.height_mm != null
+                                          ? `${(v.length_mm / 1000).toFixed(2)} × ${(v.width_mm / 1000).toFixed(2)} × ${(v.height_mm / 1000).toFixed(2)} m`
+                                          : "Belirtilmedi"} · Euro palet: {v.pallet_capacity ?? "Belirtilmedi"}
+                                      </div>
                                     </div>
                                   </div>
                                 ))}
@@ -3764,7 +3783,7 @@ const inputStyle = {
                             <table style={{ width: "100%", minWidth: "600px", borderCollapse: "collapse", textAlign: "left" }}>
                               <thead>
                                 <tr style={{ background: "#f1f5f9" }}>
-                                  {["LUN Yük No", "Araç plakası", "Bağlı firma", "Yük durumu"].map(label => (
+                                  {["LUN Yük No", "Araç plakası", "Kasa ölçüleri", "Euro palet", "Bağlı firma", "Yük durumu"].map(label => (
                                     <th key={label} style={{ padding: "13px 12px", fontSize: "12px", color: "#475569", borderBottom: "1px solid #e2e8f0" }}>{label}</th>
                                   ))}
                                 </tr>
@@ -3777,6 +3796,12 @@ const inputStyle = {
                                   <td style={{ padding: "14px 12px", fontWeight: 800, borderBottom: "1px solid #edf0f4" }}>
                                     {foundVehicle.plate_number || "-"}
                                   </td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>
+                                    {foundVehicle.length_mm != null && foundVehicle.width_mm != null && foundVehicle.height_mm != null
+                                      ? `${(foundVehicle.length_mm / 1000).toFixed(2)} × ${(foundVehicle.width_mm / 1000).toFixed(2)} × ${(foundVehicle.height_mm / 1000).toFixed(2)} m`
+                                      : "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>{foundVehicle.pallet_capacity ?? "-"}</td>
                                   <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>
                                     {foundVehicle.company_name || "-"}
                                   </td>
@@ -3812,7 +3837,7 @@ const inputStyle = {
                       <table style={{ width: "100%", minWidth: "1250px", borderCollapse: "collapse", textAlign: "left" }}>
                         <thead>
                           <tr style={{ background: "#f1f5f9" }}>
-                            {["Plaka", "Dorse plakası", "Marka / Model", "Yıl", "Kapasite", "Firma", "Sürücü", "Durum", "Aktif taşıma", "Son taşıdığı yük", "Tamamlanan taşıma", "Kademe bakım hakkı", "Sadakat programı"].map(label => (
+                            {["Plaka", "Dorse plakası", "Marka / Model", "Yıl", "Kapasite", "Kasa ölçüleri", "Euro palet", "Firma", "Sürücü", "Durum", "Aktif taşıma", "Son taşıdığı yük", "Tamamlanan taşıma", "Kademe bakım hakkı", "Sadakat programı"].map(label => (
                               <th key={label} style={{ padding: "13px 12px", fontSize: "12px", color: "#475569", whiteSpace: "nowrap", borderBottom: "1px solid #e2e8f0" }}>{label}</th>
                             ))}
                           </tr>
@@ -3834,6 +3859,12 @@ const inputStyle = {
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{[vehicle.brand, vehicle.model].filter(Boolean).join(" ") || "-"}</td>
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.manufacture_year || "-"}</td>
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>{vehicle.capacity_tons ?? "-"} ton</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>
+                                {vehicle.length_mm != null && vehicle.width_mm != null && vehicle.height_mm != null
+                                  ? `${(vehicle.length_mm / 1000).toFixed(2)} × ${(vehicle.width_mm / 1000).toFixed(2)} × ${(vehicle.height_mm / 1000).toFixed(2)} m`
+                                  : "-"}
+                              </td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.pallet_capacity ?? "-"}</td>
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.company_name || "-"}</td>
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.assigned_driver || "-"}</td>
                               <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>

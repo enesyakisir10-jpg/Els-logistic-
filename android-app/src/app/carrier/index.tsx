@@ -29,6 +29,10 @@ type CompanyVehicle = {
   capacity_tons: number | null;
   registration_serial?: string | null;
   manufacture_year?: number | null;
+  length_mm: number | null;
+  width_mm: number | null;
+  height_mm: number | null;
+  pallet_capacity: number | null;
 };
 
 type LiveVehicleLocation = {
@@ -168,6 +172,10 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   const [vehicleSerial, setVehicleSerial] = useState('');
   const [vehicleYear, setVehicleYear] = useState('');
   const [vehicleCapacity, setVehicleCapacity] = useState('');
+  const [vehicleLength, setVehicleLength] = useState('');
+  const [vehicleWidth, setVehicleWidth] = useState('');
+  const [vehicleHeight, setVehicleHeight] = useState('');
+  const [vehiclePalletCapacity, setVehiclePalletCapacity] = useState('');
 
   async function loadCompanyLiveLocations() {
     setGpsLoading(true);
@@ -192,7 +200,7 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
 
     const { data, error: vehicleError } = await supabase
       .from('vehicles')
-      .select('id, plate_number, trailer_plate, brand, model, capacity_tons, registration_serial, manufacture_year')
+      .select('id, plate_number, trailer_plate, brand, model, capacity_tons, registration_serial, manufacture_year, length_mm, width_mm, height_mm, pallet_capacity')
       .eq('company_id', companyId)
       .eq('active', true)
       .order('created_at', { ascending: false });
@@ -616,6 +624,10 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setVehicleSerial(vehicle.registration_serial || '');
     setVehicleYear(vehicle.manufacture_year?.toString() || '');
     setVehicleCapacity(vehicle.capacity_tons?.toString() || '');
+    setVehicleLength(vehicle.length_mm ? (vehicle.length_mm / 1000).toString() : '');
+    setVehicleWidth(vehicle.width_mm ? (vehicle.width_mm / 1000).toString() : '');
+    setVehicleHeight(vehicle.height_mm ? (vehicle.height_mm / 1000).toString() : '');
+    setVehiclePalletCapacity(vehicle.pallet_capacity?.toString() || '');
     setVehicleFormVisible(true);
   }
 
@@ -701,6 +713,20 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       return;
     }
 
+    const dimensionValues = [vehicleLength, vehicleWidth, vehicleHeight];
+    const hasAnyDimension = dimensionValues.some(value => value.trim() !== '') || vehiclePalletCapacity.trim() !== '';
+    const dimensionsValid = dimensionValues.every(value => {
+      const parsed = Number(value.replace(',', '.'));
+      return value.trim() !== '' && Number.isFinite(parsed) && parsed > 0;
+    });
+    const palletCapacity = Number(vehiclePalletCapacity);
+    const palletValid = vehiclePalletCapacity.trim() !== '' && Number.isInteger(palletCapacity) && palletCapacity > 0;
+
+    if ((!editingVehicleId || hasAnyDimension) && (!dimensionsValid || !palletValid)) {
+      Alert.alert('Eksik veya geçersiz araç ölçüsü', 'Uzunluk, genişlik, iç yükseklik ve Euro palet kapasitesini eksiksiz girin.');
+      return;
+    }
+
     setVehicleSaving(true);
     setError('');
     setNotice('');
@@ -733,6 +759,12 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
       registration_serial: vehicleSerial.trim() || null,
       manufacture_year: vehicleYear ? year : null,
       capacity_tons: capacity,
+      ...(hasAnyDimension || !editingVehicleId ? {
+        length_mm: Math.round(Number(vehicleLength.replace(',', '.')) * 1000),
+        width_mm: Math.round(Number(vehicleWidth.replace(',', '.')) * 1000),
+        height_mm: Math.round(Number(vehicleHeight.replace(',', '.')) * 1000),
+        pallet_capacity: palletCapacity,
+      } : {}),
     };
 
     const { error: saveError } = editingVehicleId
@@ -765,6 +797,10 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setVehicleSerial('');
     setVehicleYear('');
     setVehicleCapacity('');
+    setVehicleLength('');
+    setVehicleWidth('');
+    setVehicleHeight('');
+    setVehiclePalletCapacity('');
     setVehicleFormVisible(false);
     setNotice(wasEditing ? t.vehicleUpdated : t.vehicleAdded);
     await loadCompanyVehicles(profile.company_id);
@@ -1064,6 +1100,10 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
       setVehicleSerial('');
       setVehicleYear('');
       setVehicleCapacity('');
+      setVehicleLength('');
+      setVehicleWidth('');
+      setVehicleHeight('');
+      setVehiclePalletCapacity('');
     }}>
       <Text style={s.refreshText}>
         {vehicleFormVisible ? t.cancel : t.addVehicleButton}
@@ -1080,6 +1120,10 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
       <TextInput value={vehicleSerial} onChangeText={setVehicleSerial} placeholder={t.registrationSerial} style={s.reasonInput} placeholderTextColor="#8994A3" />
       <TextInput value={vehicleYear} onChangeText={setVehicleYear} placeholder={t.manufactureYear} keyboardType="number-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
       <TextInput value={vehicleCapacity} onChangeText={setVehicleCapacity} placeholder={t.capacityInput} keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleLength} onChangeText={setVehicleLength} placeholder="Kasa uzunluğu (m)" keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleWidth} onChangeText={setVehicleWidth} placeholder="Kasa genişliği (m)" keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehicleHeight} onChangeText={setVehicleHeight} placeholder="İç yükseklik (m)" keyboardType="decimal-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
+      <TextInput value={vehiclePalletCapacity} onChangeText={setVehiclePalletCapacity} placeholder="Euro palet kapasitesi (adet)" keyboardType="number-pad" style={s.reasonInput} placeholderTextColor="#8994A3" />
       <Pressable style={s.acceptButton} disabled={vehicleSaving} onPress={() => void createCompanyVehicle()}>
         {vehicleSaving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.buttonText}>{editingVehicleId ? t.updateVehicle : t.saveVehicle}</Text>}
       </Pressable>
@@ -1131,6 +1175,8 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         <Text style={s.vehicleOptionText}>{vehicle.plate_number}</Text>
         <Text style={s.detail}>{vehicle.brand || ''} {vehicle.model || ''}</Text>
         <Text style={s.detail}>{t.capacity}: {vehicle.capacity_tons ?? '-'} ton</Text>
+        <Text style={s.detail}>Kasa: {vehicle.length_mm ? (vehicle.length_mm / 1000).toFixed(2) : '-'} × {vehicle.width_mm ? (vehicle.width_mm / 1000).toFixed(2) : '-'} × {vehicle.height_mm ? (vehicle.height_mm / 1000).toFixed(2) : '-'} m</Text>
+        <Text style={s.detail}>Euro palet: {vehicle.pallet_capacity ?? '-'} adet</Text>
         {!!vehicle.trailer_plate && <Text style={s.detail}>{t.trailer}: {vehicle.trailer_plate}</Text>}
 
         <Pressable

@@ -26,6 +26,10 @@ type Vehicle = {
   make: string;
   model: string;
   year: string;
+  length: string;
+  width: string;
+  height: string;
+  palletCapacity: string;
 };
 
 const emptyVehicle = (): Vehicle => ({
@@ -36,6 +40,10 @@ const emptyVehicle = (): Vehicle => ({
   make: '',
   model: '',
   year: '',
+  length: '',
+  width: '',
+  height: '',
+  palletCapacity: '',
 });
 
 export default function CarrierRegisterScreen() {
@@ -85,6 +93,21 @@ export default function CarrierRegisterScreen() {
       return;
     }
 
+    if (vehicles.some(v =>
+      ![v.length, v.width, v.height].every(value =>
+        value.trim() !== '' && Number.isFinite(Number(value.replace(',', '.'))) && Number(value.replace(',', '.')) > 0
+      ) ||
+      !v.palletCapacity.trim() ||
+      !Number.isInteger(Number(v.palletCapacity)) ||
+      Number(v.palletCapacity) <= 0
+    )) {
+      Alert.alert(
+        'Eksik veya geçersiz araç ölçüsü',
+        'Uzunluk, genişlik, iç yükseklik ve Euro palet kapasitesi geçerli şekilde girilmelidir.'
+      );
+      return;
+    }
+
     if (vehicles.some(v => Number(v.capacity) > 3.5 && !v.trailerPlate.trim())) {
       Alert.alert(t.trailerRequiredTitle, t.trailerRequiredMessage);
       return;
@@ -98,6 +121,10 @@ export default function CarrierRegisterScreen() {
       vehicles: vehicles.map(v => ({
         plate: v.plate.trim().toUpperCase(),
         capacity: Number(v.capacity),
+        length_mm: Math.round(Number(v.length.replace(',', '.')) * 1000),
+        width_mm: Math.round(Number(v.width.replace(',', '.')) * 1000),
+        height_mm: Math.round(Number(v.height.replace(',', '.')) * 1000),
+        pallet_capacity: Number(v.palletCapacity),
         trailerPlate: v.trailerPlate.trim().toUpperCase(),
         registrationSerial: v.registrationSerial.trim(),
         make: v.make.trim(),
@@ -244,6 +271,10 @@ export default function CarrierRegisterScreen() {
             {field(t.brandLabel, vehicle.make, v => updateVehicle(index, 'make', v), t.vehicleBrandPlaceholder)}
             {field(t.modelLabel, vehicle.model, v => updateVehicle(index, 'model', v), t.vehicleModelPlaceholder)}
             {field(t.modelYear, vehicle.year, v => updateVehicle(index, 'year', v), t.yearExample, { keyboardType: 'numeric' })}
+            {field('Kasa uzunluğu (m)', vehicle.length, v => updateVehicle(index, 'length', v), '13.60', { keyboardType: 'numeric' })}
+            {field('Kasa genişliği (m)', vehicle.width, v => updateVehicle(index, 'width', v), '2.45', { keyboardType: 'numeric' })}
+            {field('İç yükseklik (m)', vehicle.height, v => updateVehicle(index, 'height', v), '2.70', { keyboardType: 'numeric' })}
+            {field('Euro palet kapasitesi (adet)', vehicle.palletCapacity, v => updateVehicle(index, 'palletCapacity', v), '33', { keyboardType: 'numeric' })}
           </View>
         ))}
 

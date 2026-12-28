@@ -73,6 +73,10 @@ type AdminVehicle = {
   model: string | null;
   manufacture_year: number | null;
   capacity_tons: number | null;
+  length_mm: number | null;
+  width_mm: number | null;
+  height_mm: number | null;
+  pallet_capacity: number | null;
   active: boolean;
   company_id: string | null;
   assigned_driver_id: string | null;
@@ -198,6 +202,12 @@ export default function AdminScreen() {
   const [activePage, setActivePage] = useState('Genel Bakış');
   const [applications, setApplications] = useState<Application[]>([]);
   const [vehicles, setVehicles] = useState<AdminVehicle[]>([]);
+  const [editingVehicleId, setEditingVehicleId] = useState('');
+  const [vehicleLength, setVehicleLength] = useState('');
+  const [vehicleWidth, setVehicleWidth] = useState('');
+  const [vehicleHeight, setVehicleHeight] = useState('');
+  const [vehiclePalletCapacity, setVehiclePalletCapacity] = useState('');
+  const [savingVehicle, setSavingVehicle] = useState(false);
   const [drivers, setDrivers] = useState<AdminDriver[]>([]);
   const [companies, setCompanies] = useState<AdminCompany[]>([]);
   const [loads, setLoads] = useState<AdminLoad[]>([]);
@@ -707,13 +717,65 @@ export default function AdminScreen() {
     setLoading(false);
   }
 
+  function startEditVehicle(vehicle: AdminVehicle) {
+    setEditingVehicleId(vehicle.id);
+    setVehicleLength(vehicle.length_mm != null ? String(vehicle.length_mm / 1000) : '');
+    setVehicleWidth(vehicle.width_mm != null ? String(vehicle.width_mm / 1000) : '');
+    setVehicleHeight(vehicle.height_mm != null ? String(vehicle.height_mm / 1000) : '');
+    setVehiclePalletCapacity(vehicle.pallet_capacity != null ? String(vehicle.pallet_capacity) : '');
+  }
+
+  async function saveVehicleDimensions(vehicle: AdminVehicle) {
+    const values = [vehicleLength, vehicleWidth, vehicleHeight, vehiclePalletCapacity];
+    const hasAny = values.some(value => value.trim() !== '');
+
+    if (hasAny) {
+      const dimensions = values.slice(0, 3).map(value => Number(value.trim().replace(',', '.')));
+      const pallets = Number(vehiclePalletCapacity.trim());
+
+      if (
+        dimensions.some(value => !Number.isFinite(value) || value <= 0) ||
+        !Number.isInteger(pallets) || pallets <= 0
+      ) {
+        Alert.alert('Eksik veya hatalı ölçü', 'Uzunluk, genişlik, yükseklik ve Euro palet kapasitesinin tamamını pozitif değerlerle girin.');
+        return;
+      }
+    }
+
+    setSavingVehicle(true);
+    const { error: updateError } = await supabase
+      .from('vehicles')
+      .update({
+        length_mm: hasAny ? Math.round(Number(vehicleLength.trim().replace(',', '.')) * 1000) : null,
+        width_mm: hasAny ? Math.round(Number(vehicleWidth.trim().replace(',', '.')) * 1000) : null,
+        height_mm: hasAny ? Math.round(Number(vehicleHeight.trim().replace(',', '.')) * 1000) : null,
+        pallet_capacity: hasAny ? Number(vehiclePalletCapacity.trim()) : null,
+      })
+      .eq('id', vehicle.id);
+
+    setSavingVehicle(false);
+
+    if (updateError) {
+      Alert.alert('Kaydedilemedi', updateError.message);
+      return;
+    }
+
+    setEditingVehicleId('');
+    setVehicleLength('');
+    setVehicleWidth('');
+    setVehicleHeight('');
+    setVehiclePalletCapacity('');
+    await loadVehicles();
+    Alert.alert('Başarılı', 'Araç ölçüleri güncellendi.');
+  }
+
   async function loadVehicles() {
     setLoading(true);
     setError('');
 
     const [vehicleResult, companyResult, profileResult, loadResult] = await Promise.all([
       supabase.from('vehicles').select(
-        'id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, active, company_id, assigned_driver_id'
+        'id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id'
       ).order('created_at', { ascending: false }),
       supabase.from('carrier_companies').select('id, company_name'),
       supabase.from('profiles').select('id, full_name'),
@@ -1267,8 +1329,38 @@ export default function AdminScreen() {
                     Kapasite: {vehicle.capacity_tons ?? 'Belirtilmemiş'} ton
                   </Text>
                   <Text style={s.detail}>
+                    Kasa ölçüleri: {vehicle.length_mm != null && vehicle.width_mm != null && vehicle.height_mm != null
+                      ? `${(vehicle.length_mm / 1000).toFixed(2)} × ${(vehicle.width_mm / 1000).toFixed(2)} × ${(vehicle.height_mm / 1000).toFixed(2)} m`
+                      : 'Belirtilmemiş'}
+                  </Text>
+                  <Text style={s.detail}>
+                    Euro palet: {vehicle.pallet_capacity ?? 'Belirtilmemiş'} adet
+                  </Text>
+                  <Text style={s.detail}>
                     Sürücü: {vehicle.assigned_driver}
                   </Text>
+
+                  {editingVehicleId === vehicle.id ? (
+                    <View>
+                      <Text style={s.sectionTitle}>Araç ölçülerini düzenle</Text>
+                      <TextInput style={s.input} placeholder="Kasa uzunluğu (m)" value={vehicleLength} onChangeText={setVehicleLength} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} placeholder="Kasa genişliği (m)" value={vehicleWidth} onChangeText={setVehicleWidth} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} placeholder="İç yükseklik (m)" value={vehicleHeight} onChangeText={setVehicleHeight} keyboardType="decimal-pad" />
+                      <TextInput style={s.input} placeholder="Euro palet kapasitesi (adet)" value={vehiclePalletCapacity} onChangeText={setVehiclePalletCapacity} keyboardType="number-pad" />
+                      <View>
+                        <Pressable style={s.primaryButton} onPress={() => saveVehicleDimensions(vehicle)} disabled={savingVehicle}>
+                          <Text style={s.buttonText}>{savingVehicle ? 'Kaydediliyor...' : 'Ölçüleri kaydet'}</Text>
+                        </Pressable>
+                        <Pressable style={s.primaryButton} onPress={() => setEditingVehicleId('')}>
+                          <Text style={s.buttonText}>Vazgeç</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable style={s.primaryButton} onPress={() => startEditVehicle(vehicle)}>
+                      <Text style={s.buttonText}>Ölçüleri düzenle</Text>
+                    </Pressable>
+                  )}
                   <Text style={s.status}>
                     Durum: {vehicle.has_active_load ? 'Taşımada' : 'Müsait'}
                   </Text>
