@@ -102,6 +102,10 @@ type CompletedCarrierLoad = {
   customs_location: string | null;
   pickup_customs_location: string | null;
   delivery_customs_location: string | null;
+  quickpay_enabled: boolean;
+  quickpay_price: number | null;
+  selected_payment_type: string;
+  standard_maturity_days: number | null;
   agreed_price: number;
   currency: string;
   status: string;
@@ -1777,6 +1781,24 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                       ? new Date(selectedHistoryLoad.delivery_at).toLocaleDateString(({ tr: "tr-TR", en: "en-GB", ro: "ro-RO", bg: "bg-BG", pl: "pl-PL" } as const)[language])
                       : t.unspecified}
                   </Text>
+
+                  <Text style={s.detailLabel}>Ödeme koşulu</Text>
+                  {selectedHistoryLoad.selected_payment_type === 'quickpay' ? (
+                    <>
+                      <Text style={s.detail}>QuickPay · %6,5 indirim · 4 gün içinde ödeme</Text>
+                      {selectedHistoryLoad.quickpay_price !== null && (
+                        <Text style={s.detail}>
+                          QuickPay tutarı: {Number(selectedHistoryLoad.quickpay_price).toLocaleString('tr-TR')} {selectedHistoryLoad.currency}
+                        </Text>
+                      )}
+                    </>
+                  ) : selectedHistoryLoad.selected_payment_type === 'standard' ? (
+                    <Text style={s.detail}>
+                      Standart ödeme · {selectedHistoryLoad.standard_maturity_days ?? 'Belirtilmedi'} gün vade
+                    </Text>
+                  ) : (
+                    <Text style={s.detail}>Ödeme tercihi belirtilmemiş</Text>
+                  )}
 
                   <Text style={s.detailLabel}>{t.agreedFreight}</Text>
                   <Text style={s.historyPrice}>

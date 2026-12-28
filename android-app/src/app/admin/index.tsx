@@ -132,6 +132,10 @@ type AdminLoad = {
   carrier_offer_status: string;
   carrier_company_id: string | null;
   carrier_company_name?: string;
+  quickpay_enabled: boolean;
+  quickpay_price: number | null;
+  selected_payment_type: string;
+  standard_maturity_days: number | null;
   created_at: string;
 };
 
@@ -281,7 +285,7 @@ export default function AdminScreen() {
 
     const { data, error: fetchError } = await supabase
       .from('loads')
-      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, pickup_customs_location, delivery_customs_location, driver_addresses_released, driver_id, vehicle_id, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, created_at')
+      .select('id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, pickup_at, delivery_at, customs_location, pickup_customs_location, delivery_customs_location, driver_addresses_released, driver_id, vehicle_id, cargo_type, cargo_description, tonnage, agreed_price, currency, status, carrier_offer_status, carrier_company_id, quickpay_enabled, quickpay_price, selected_payment_type, standard_maturity_days, created_at')
       .order('created_at', { ascending: false });
 
     if (fetchError) {
@@ -1445,6 +1449,16 @@ export default function AdminScreen() {
                   <Text style={s.detail}>Teslimat: {load.delivery_address}</Text>
                   <Text style={s.detail}>Alış tarihi: {formatAdminDate(load.pickup_at, true)}</Text>
                   <Text style={s.detail}>Teslim tarihi: {formatAdminDate(load.delivery_at)}</Text>
+                  <Text style={s.detail}>Ödeme koşulu: {
+                    load.selected_payment_type === 'quickpay'
+                      ? 'QuickPay · %6,5 indirim · 4 gün içinde ödeme'
+                      : load.selected_payment_type === 'standard'
+                        ? `Standart ödeme · ${load.standard_maturity_days ?? 'Belirtilmedi'} gün vade`
+                        : 'Ödeme tercihi belirtilmemiş'
+                  }</Text>
+                  {load.selected_payment_type === 'quickpay' && load.quickpay_price !== null && (
+                    <Text style={s.detail}>QuickPay tutarı: {load.quickpay_price} {load.currency}</Text>
+                  )}
                   <Text style={s.detail}>Yük: {load.cargo_type || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Açıklama: {load.cargo_description || 'Belirtilmedi'}</Text>
                   <Text style={s.detail}>Tonaj: {load.tonnage ?? 'Belirtilmedi'} ton</Text>
