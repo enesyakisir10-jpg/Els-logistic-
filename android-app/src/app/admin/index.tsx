@@ -82,7 +82,7 @@ type AdminVehicle = {
   assigned_driver_id: string | null;
   company_name: string;
   assigned_driver: string;
-  has_active_load: boolean;
+  active_load_count: number;
   completed_load_count: number;
 };
 
@@ -798,11 +798,17 @@ export default function AdminScreen() {
     const profiles = new Map(
       (profileResult.data || []).map(item => [item.id, item.full_name])
     );
-    const vehiclesWithActiveLoads = new Set(
-      (loadResult.data || [])
-        .filter(load => ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status))
-        .map(load => load.vehicle_id)
-    );
+    const activeLoadsByVehicle = new Map<string, number>();
+    (loadResult.data || [])
+      .filter(load => ['assigned', 'accepted', 'loading', 'in_transit'].includes(load.status))
+      .forEach(load => {
+        if (load.vehicle_id) {
+          activeLoadsByVehicle.set(
+            load.vehicle_id,
+            (activeLoadsByVehicle.get(load.vehicle_id) || 0) + 1
+          );
+        }
+      });
     const completedLoadsByVehicle = new Map<string, number>();
     (loadResult.data || [])
       .filter(load => ['delivered', 'completed'].includes(load.status))
@@ -821,7 +827,7 @@ export default function AdminScreen() {
       assigned_driver: item.assigned_driver_id
         ? profiles.get(item.assigned_driver_id) || 'Sürücü bulunamadı'
         : 'Atanmamış',
-      has_active_load: vehiclesWithActiveLoads.has(item.id),
+      active_load_count: activeLoadsByVehicle.get(item.id) || 0,
       completed_load_count: completedLoadsByVehicle.get(item.id) || 0,
     })));
 
@@ -1125,7 +1131,7 @@ export default function AdminScreen() {
               <Pressable style={s.overviewStatCard}
                 onPress={() => setSelectedOverviewSection(v => v === 'assigned' ? '' : 'assigned')}>
                 <Text style={s.overviewStatNumber}>
-                  {vehicles.filter(v => v.active && v.has_active_load).length}
+                  {vehicles.filter(v => v.active && v.active_load_count > 0).length}
                 </Text>
                 <Text style={s.overviewStatLabel}>Yük atanmış araç</Text>
                 <Text style={s.overviewStatHint}>Detayları görüntüle</Text>
@@ -1134,7 +1140,7 @@ export default function AdminScreen() {
               <Pressable style={s.overviewStatCard}
                 onPress={() => setSelectedOverviewSection(v => v === 'available' ? '' : 'available')}>
                 <Text style={s.overviewStatNumber}>
-                  {vehicles.filter(v => v.active && !v.has_active_load).length}
+                  {vehicles.filter(v => v.active && v.active_load_count < 2).length}
                 </Text>
                 <Text style={s.overviewStatLabel}>Müsait araç</Text>
                 <Text style={s.overviewStatHint}>Detayları görüntüle</Text>
@@ -1156,9 +1162,9 @@ export default function AdminScreen() {
             {selectedOverviewSection === 'assigned' && (
               <View style={s.card}>
                 <Text style={s.cardTitle}>Yük atanmış araçlar</Text>
-                {vehicles.filter(v => v.active && v.has_active_load).length === 0
+                {vehicles.filter(v => v.active && v.active_load_count > 0).length === 0
                   ? <Text style={s.description}>Üzerinde aktif yük bulunan araç yok.</Text>
-                  : vehicles.filter(v => v.active && v.has_active_load).map(vehicle => (
+                  : vehicles.filter(v => v.active && v.active_load_count > 0).map(vehicle => (
                     <View key={vehicle.id} style={s.overviewDetailItem}>
                       <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
                       <Text style={s.detail}>Firma: {vehicle.company_name}</Text>
@@ -1189,9 +1195,9 @@ export default function AdminScreen() {
             {selectedOverviewSection === 'available' && (
               <View style={s.card}>
                 <Text style={s.cardTitle}>Müsait araçlar</Text>
-                {vehicles.filter(v => v.active && !v.has_active_load).length === 0
+                {vehicles.filter(v => v.active && v.active_load_count < 2).length === 0
                   ? <Text style={s.description}>Müsait araç bulunmuyor.</Text>
-                  : vehicles.filter(v => v.active && !v.has_active_load).map(vehicle => (
+                  : vehicles.filter(v => v.active && v.active_load_count < 2).map(vehicle => (
                     <View key={vehicle.id} style={s.overviewDetailItem}>
                       <Text style={s.cardTitle}>{vehicle.plate_number}</Text>
                       <Text style={s.detail}>Firma: {vehicle.company_name}</Text>
@@ -1200,7 +1206,7 @@ export default function AdminScreen() {
                       <Text style={s.detail}>Üretim yılı: {vehicle.manufacture_year || 'Belirtilmemiş'}</Text>
                       <Text style={s.detail}>Kapasite: {vehicle.capacity_tons ?? 'Belirtilmemiş'} ton</Text>
                       <Text style={s.detail}>Sürücü: {vehicle.assigned_driver}</Text>
-                      <Text style={s.status}>Durum: Müsait</Text>
+                      <Text style={s.status}>Aktif yük: {vehicle.active_load_count}/2 · Durum: Müsait</Text>
                     </View>
                   ))}
               </View>
@@ -1363,7 +1369,7 @@ export default function AdminScreen() {
                     </Pressable>
                   )}
                   <Text style={s.status}>
-                    Durum: {vehicle.has_active_load ? 'Taşımada' : 'Müsait'}
+                    Aktif yük: {vehicle.active_load_count}/2 · Durum: {vehicle.active_load_count >= 2 ? 'Kapasite dolu' : 'Müsait'}
                   </Text>
 
                   <Text style={s.sectionTitle}>Araç ilerlemesi</Text>

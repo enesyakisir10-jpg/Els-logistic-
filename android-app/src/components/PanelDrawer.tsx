@@ -6,7 +6,16 @@ import {
   Pressable,
   StyleSheet,
   Linking,
+  Alert,
 } from 'react-native';
+import { useRouter } from 'expo-router';
+import * as Location from 'expo-location';
+import { supabase } from '../lib/supabase';
+import { LOCATION_TASK_NAME } from '../lib/locationTracking';
+import {
+  registerPushNotifications,
+  unregisterPushNotifications,
+} from '../lib/pushNotifications';
 
 type PanelDrawerProps = {
   visible: boolean;
@@ -25,6 +34,38 @@ export default function PanelDrawer({
 }: PanelDrawerProps) {
   const openSupport = () => {
     void Linking.openURL('mailto:lunarisgroup1@gmail.com');
+  };
+
+  const router = useRouter();
+
+  const handleLogout = async () => {
+    await unregisterPushNotifications();
+
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) {
+      void registerPushNotifications();
+      Alert.alert('Çıkış yapılamadı', 'İnternet bağlantınızı kontrol edip tekrar deneyin.');
+      return;
+    }
+
+    try {
+      if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME)) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+      }
+    } catch (e) {
+      console.warn('Konum takibi durdurulamadi:', e);
+    }
+
+    onClose();
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/' as never);
+  };
+
+  const confirmLogout = () => {
+    Alert.alert('Çıkış Yap', 'Hesabınızdan çıkmak istiyor musunuz? Konum paylaşımı da duracak.', [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Çıkış Yap', style: 'destructive', onPress: () => void handleLogout() },
+    ]);
   };
 
   const item = (label: string, onPress: () => void) => (
@@ -62,6 +103,9 @@ export default function PanelDrawer({
 
           <View style={styles.footer}>
             <Text style={styles.email}>lunarisgroup1@gmail.com</Text>
+            <Pressable style={styles.logoutButton} onPress={confirmLogout}>
+              <Text style={styles.logoutText}>ÇIKIŞ YAP</Text>
+            </Pressable>
             <Pressable style={styles.closeButton} onPress={onClose}>
               <Text style={styles.closeText}>KAPAT</Text>
             </Pressable>
@@ -137,6 +181,19 @@ const styles = StyleSheet.create({
     color: '#68768A',
     fontSize: 12,
     marginBottom: 16,
+  },
+  logoutButton: {
+    borderWidth: 1,
+    borderColor: '#C0392B',
+    padding: 13,
+    borderRadius: 9,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  logoutText: {
+    color: '#C0392B',
+    fontWeight: '800',
+    fontSize: 12,
   },
   closeButton: {
     backgroundColor: '#10243E',

@@ -65,6 +65,18 @@ type DriverLoad = {
   status: string;
 };
 
+type DriverNextLoad = {
+  id: string;
+  load_number: string | null;
+  pickup_city: string | null;
+  delivery_city: string | null;
+  cargo_type: string | null;
+  cargo_description: string | null;
+  tonnage: number | null;
+  pickup_at: string | null;
+  delivery_at: string | null;
+};
+
 function getStatusNames(t: ReturnType<typeof useTranslations>): Record<string, string> {
   return {
     assigned: t.assigned,
@@ -115,6 +127,7 @@ export default function DriverScreen() {
   const [checking, setChecking] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loads, setLoads] = useState<DriverLoad[]>([]);
+  const [nextLoad, setNextLoad] = useState<DriverNextLoad | null>(null);
   const [loadTab, setLoadTab] = useState<'active' | 'history'>('active');
   const [selectedHistoryLoad, setSelectedHistoryLoad] = useState<DriverLoad | null>(null);
   const [highlightedLoadId, setHighlightedLoadId] = useState<string | null>(null);
@@ -189,6 +202,16 @@ export default function DriverScreen() {
       } else {
         setEvidence([]);
       }
+
+      const {
+        data: nextLoadData,
+        error: nextLoadError
+      } = await supabase.rpc('get_my_driver_next_load');
+
+      if (nextLoadError) throw nextLoadError;
+
+      const nextLoads = (nextLoadData ?? []) as DriverNextLoad[];
+      setNextLoad(nextLoads.length > 0 ? nextLoads[0] : null);
     } catch (e) {
       setError(e instanceof Error ? e.message : t.loadsFailed);
     } finally {
@@ -713,6 +736,39 @@ export default function DriverScreen() {
 
         {loadTab === 'active' ? (
           <>
+        {nextLoad && (
+          <View style={s.card}>
+            <Text style={s.loadNumber}>
+              Sıradaki yük: {nextLoad.load_number || 'Numara bekleniyor'}
+            </Text>
+            <Text style={s.fieldLabel}>Yükleme şehri</Text>
+            <Text style={s.fieldValue}>{nextLoad.pickup_city || 'Belirtilmedi'}</Text>
+            <Text style={s.fieldLabel}>Teslimat şehri</Text>
+            <Text style={s.fieldValue}>{nextLoad.delivery_city || 'Belirtilmedi'}</Text>
+            {!!nextLoad.cargo_type && (
+              <>
+                <Text style={s.fieldLabel}>Yük türü</Text>
+                <Text style={s.fieldValue}>{nextLoad.cargo_type}</Text>
+              </>
+            )}
+            {!!nextLoad.cargo_description && (
+              <>
+                <Text style={s.fieldLabel}>Yük açıklaması</Text>
+                <Text style={s.fieldValue}>{nextLoad.cargo_description}</Text>
+              </>
+            )}
+            {nextLoad.tonnage != null && (
+              <>
+                <Text style={s.fieldLabel}>Tonaj</Text>
+                <Text style={s.fieldValue}>{nextLoad.tonnage} ton</Text>
+              </>
+            )}
+            <Text style={s.infoText}>
+              Mevcut yükünüzün teslimatı yönetici tarafından onaylanana kadar
+              bu yük aktif hale gelmeyecek. Şimdilik bu yük için işlem yapamazsınız.
+            </Text>
+          </View>
+        )}
         <View style={s.summary}>
           <Text style={s.summaryLabel}>{t.activeLoads}</Text>
           <Text style={s.summaryNumber}>{activeLoads.length}</Text>
@@ -1112,6 +1168,7 @@ const s = StyleSheet.create({
   status: { color: '#9A6A12', fontSize: 13, fontWeight: '800', marginTop: 7 },
   fieldLabel: { color: '#8995A5', fontSize: 10, fontWeight: '900', marginTop: 12 },
   fieldValue: { color: '#24364B', fontSize: 14, fontWeight: '600', marginTop: 4, lineHeight: 20 },
+  infoText: { color: '#68768A', fontSize: 12, lineHeight: 18, marginTop: 12 },
   addressCopyButton: { backgroundColor: '#C89535', paddingVertical: 11, paddingHorizontal: 14, borderRadius: 8, alignItems: 'center', alignSelf: 'flex-start', marginTop: 9 },
   addressCopyButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
   details: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 16 },

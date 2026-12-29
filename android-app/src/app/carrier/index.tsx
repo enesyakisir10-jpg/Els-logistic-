@@ -34,6 +34,7 @@ type CompanyVehicle = {
   width_mm: number | null;
   height_mm: number | null;
   pallet_capacity: number | null;
+  active_load_count: number;
 };
 
 type LiveVehicleLocation = {
@@ -64,6 +65,10 @@ type CompanyDriver = {
   phone: string | null;
   active: boolean;
   is_available: boolean;
+  active_load_count?: number;
+  has_pending_preassignment?: boolean;
+  current_active_load_id?: string | null;
+  current_active_vehicle_id?: string | null;
   vehicle_id: string | null;
   plate_number: string | null;
   brand: string | null;
@@ -200,19 +205,44 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
   async function loadCompanyVehicles(companyId: string | null) {
     if (!companyId) return;
 
-    const { data, error: vehicleError } = await supabase
-      .from('vehicles')
-      .select('id, plate_number, trailer_plate, brand, model, capacity_tons, registration_serial, manufacture_year, length_mm, width_mm, height_mm, pallet_capacity')
-      .eq('company_id', companyId)
-      .eq('active', true)
-      .order('created_at', { ascending: false });
+    const [vehicleResult, loadResult] = await Promise.all([
+      supabase
+        .from("vehicles")
+        .select("id, plate_number, trailer_plate, brand, model, capacity_tons, registration_serial, manufacture_year, length_mm, width_mm, height_mm, pallet_capacity")
+        .eq("company_id", companyId)
+        .eq("active", true)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("loads")
+        .select("vehicle_id")
+        .eq("carrier_company_id", companyId)
+        .in("status", ["assigned", "accepted", "loading", "in_transit"])
+        .not("vehicle_id", "is", null),
+    ]);
 
-    if (vehicleError) {
-      setError(t.vehicleLoadError + ': ' + vehicleError.message);
+    if (vehicleResult.error) {
+      setError(t.vehicleLoadError + ": " + vehicleResult.error.message);
       return;
     }
 
-    const vehicles = (data || []) as CompanyVehicle[];
+    if (loadResult.error) {
+      setError("Araçların aktif yük bilgisi alınamadı: " + loadResult.error.message);
+      return;
+    }
+
+    const loadCounts: Record<string, number> = {};
+
+    (loadResult.data || []).forEach(load => {
+      if (load.vehicle_id) {
+        loadCounts[load.vehicle_id] = (loadCounts[load.vehicle_id] || 0) + 1;
+      }
+    });
+
+    const vehicles = (vehicleResult.data || []).map(vehicle => ({
+      ...vehicle,
+      active_load_count: loadCounts[vehicle.id] || 0,
+    })) as CompanyVehicle[];
+
     setCompanyVehicles(vehicles);
 
     if (vehicles.length === 1) {
@@ -1574,6 +1604,18 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
             const availableDrivers = companyDrivers.filter(
               driver => driver.active && driver.is_available
             );
+            const selectedDriver = availableDrivers.find(
+              driver => driver.profile_id === selectedLoadDrivers[offer.load_id]
+            );
+            const selectableVehicles = !selectedDriver
+              ? []
+              : selectedDriver.active_load_count === 1
+                ? companyVehicles.filter(
+                    vehicle => vehicle.id === selectedDriver.current_active_vehicle_id
+                  )
+                : selectedDriver.active_load_count === 0
+                  ? companyVehicles.filter(vehicle => vehicle.active_load_count === 0)
+                  : [];
             return (
               <View key={offer.load_id} style={[s.acceptedCard, highlightedLoadId === offer.load_id && s.highlightedOfferCard]}>
                 <Pressable
@@ -1609,7 +1651,14 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                 ) : availableDrivers.map(driver => (
                   <Pressable
                     key={driver.profile_id}
-                    onPress={() => setSelectedLoadDrivers(prev => ({ ...prev, [offer.load_id]: driver.profile_id }))}
+                    onPress={() => {
+                      setSelectedLoadDrivers(prev => ({ ...prev, [offer.load_id]: driver.profile_id }));
+                      setSelectedLoadVehicles(prev => {
+                        const next = { ...prev };
+                        delete next[offer.load_id];
+                        return next;
+                      });
+                    }}
                     style={{
                       padding: 11,
                       marginTop: 6,
@@ -1628,28 +1677,44 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                 ))}
 
                 <Text style={[s.detailLabel, { marginTop: 14 }]}>{t.selectVehicle}</Text>
-                {companyVehicles.length === 0 ? (
-                  <Text style={s.infoText}>{t.noActiveVehiclesInfo}</Text>
-                ) : companyVehicles.map(vehicle => (
-                  <Pressable
-                    key={vehicle.id}
-                    onPress={() => setSelectedLoadVehicles(prev => ({ ...prev, [offer.load_id]: vehicle.id }))}
-                    style={{
-                      padding: 11,
-                      marginTop: 6,
-                      borderRadius: 8,
-                      borderWidth: 1,
-                      borderColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#D9A441' : '#D9DEE7',
-                      backgroundColor: '#FFFFFF',
-                    }}
-                  >
-                    <Text style={s.detail}>
-                      {selectedLoadVehicles[offer.load_id] === vehicle.id ? '✓ ' : ''}
-                      {vehicle.plate_number}
-                      {vehicle.brand || vehicle.model ? ` · ${[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}` : ''}
-                    </Text>
-                  </Pressable>
-                ))}
+                {!selectedDriver ? (
+                  <Text style={s.infoText}>Önce bir sürücü seçin.</Text>
+                ) : selectableVehicles.length === 0 ? (
+                  <Text style={s.infoText}>
+                    {selectedDriver.active_load_count === 1
+                      ? 'Bu sürücünün mevcut seferine bağlı uygun araç bulunamadı.'
+                      : 'Bu sürücü için boş araç bulunamadı.'}
+                  </Text>
+                ) : (
+                  <>
+                    {selectedDriver.active_load_count === 1 && (
+                      <Text style={s.infoText}>
+                        Bu atama mevcut teslimat onaylanana kadar sıradaki yük olarak bekleyecek.
+                      </Text>
+                    )}
+                    {selectableVehicles.map(vehicle => (
+                      <Pressable
+                        key={vehicle.id}
+                        onPress={() => setSelectedLoadVehicles(prev => ({ ...prev, [offer.load_id]: vehicle.id }))}
+                        style={{
+                          padding: 11,
+                          marginTop: 6,
+                          borderRadius: 8,
+                          borderWidth: 1,
+                          borderColor: selectedLoadVehicles[offer.load_id] === vehicle.id ? '#D9A441' : '#D9DEE7',
+                          backgroundColor: '#FFFFFF',
+                        }}
+                      >
+                        <Text style={s.detail}>
+                          {selectedLoadVehicles[offer.load_id] === vehicle.id ? '✓ ' : ''}
+                          {vehicle.plate_number}
+                          {vehicle.brand || vehicle.model ? ` · ${[vehicle.brand, vehicle.model].filter(Boolean).join(' ')}` : ''}
+                          {' · Aktif yük: '}{vehicle.active_load_count}/2
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </>
+                )}
 
                 <Pressable
                   disabled={
@@ -1657,7 +1722,7 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                     !selectedLoadDrivers[offer.load_id] ||
                     !selectedLoadVehicles[offer.load_id] ||
                     availableDrivers.length === 0 ||
-                    companyVehicles.length === 0
+                    selectableVehicles.length === 0
                   }
                   onPress={() => void assignDriverAndVehicle(offer.load_id, offer.load_number)}
                   style={{
@@ -1670,7 +1735,7 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
                       !selectedLoadDrivers[offer.load_id] ||
                       !selectedLoadVehicles[offer.load_id] ||
                       availableDrivers.length === 0 ||
-                      companyVehicles.length === 0
+                      selectableVehicles.length === 0
                         ? '#E9EDF3'
                         : '#FFFFFF',
                   }}

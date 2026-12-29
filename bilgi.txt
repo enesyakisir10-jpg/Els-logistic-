@@ -1,0 +1,412 @@
+=== STATE ===
+    return () => {
+      alive = false;
+    };
+  }, [currentUser]);
+
+    const [editingId, setEditingId] = useState(null);
+const [viewingLoad, setViewingLoad] = useState(null);
+const [expandedVehicleId, setExpandedVehicleId] = useState(null);
+const [vehiclePlateSearch, setVehiclePlateSearch] = useState("");
+const [searchedVehiclePlate, setSearchedVehiclePlate] = useState("");
+const [activePage, setActivePage] = useState("Genel Bakış");
+  const [carrierApplications, setCarrierApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
+  const [applicationsError, setApplicationsError] = useState("");
+  const [applicationsNotice, setApplicationsNotice] = useState("");
+  const [showForm, setShowForm] = useState(false);
+
+  const [loads, setLoads] = useState([]);
+  const [loadsLoading, setLoadsLoading] = useState(false);
+  const [loadsError, setLoadsError] = useState("");
+  const [approvedCompanies, setApprovedCompanies] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [companiesLoading, setCompaniesLoading] = useState(false);
+  const [companiesError, setCompaniesError] = useState("");
+  const [availabilityReports, setAvailabilityReports] = useState([]);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityError, setAvailabilityError] = useState("");
+  const [drivers, setDrivers] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [overviewEvidence, setOverviewEvidence] = useState([]);
+  const [overviewLoads, setOverviewLoads] = useState([]);
+  const [overviewFilter, setOverviewFilter] = useState(null);
+  const [payments, setPayments] = useState([]);
+  const [resourcesLoading, setResourcesLoading] = useState(false);
+  const [resourcesError, setResourcesError] = useState("");
+  const [trackingData, setTrackingData] = useState({
+    vehicles: [],
+    loads: [],
+    locations: [],
+    evidence: [],
+    updatedAt: null
+  });
+  const [trackingLoading, setTrackingLoading] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
+  const [selectedEvidence, setSelectedEvidence] = useState(null);
+  const [evidencePreviewUrl, setEvidencePreviewUrl] = useState("");
+  const [evidencePreviewLoading, setEvidencePreviewLoading] = useState(false);
+  const [evidencePreviewError, setEvidencePreviewError] = useState("");
+  const [documentReviewReason, setDocumentReviewReason] = useState("");
+  const [documentReviewSaving, setDocumentReviewSaving] = useState(false);
+  const [documentReviewError, setDocumentReviewError] = useState("");
+  const [expandedEvidenceLoadId, setExpandedEvidenceLoadId] = useState(null);
+  const [loadSearchQuery, setLoadSearchQuery] = useState("");
+  const [searchedLoadId, setSearchedLoadId] = useState(null);
+  const [focusedTrackingVehicleId, setFocusedTrackingVehicleId] = useState(null);
+  const [trackingSearchMessage, setTrackingSearchMessage] = useState("");
+
+=== ARAC YUKLEME ===
+    async function loadAdminResources() {
+      setResourcesLoading(true);
+      setResourcesError("");
+
+      const [
+        driverResult,
+        vehicleResult,
+        documentResult,
+        paymentResult,
+        profileResult,
+        companyResult,
+        loadResult
+      ] = await Promise.all([
+        supabase.from("drivers").select(
+          "id, profile_id, phone, vehicle_id, company_id, active, is_available, gps_sharing_enabled"
+        ).order("created_at", { ascending: false }),
+        supabase.from("vehicles").select(
+          "id, plate_number, trailer_plate, brand, model, manufacture_year, capacity_tons, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
+        ).order("created_at", { ascending: false }),
+        supabase.from("load_stage_evidence").select(
+          "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason, invoice_amount, invoice_currency, invoice_matches_agreed"
+        ).order("uploaded_at", { ascending: false }),
+        supabase.from("payments").select(
+          "id, load_id, amount, currency, paid, paid_at, payment_type, due_at"
+        ).order("paid", { ascending: true }),
+        supabase.from("profiles").select("id, full_name"),
+        supabase.from("carrier_companies").select("id, company_name"),
+        supabase.from("loads").select("id, load_number, carrier_company_id, vehicle_id, driver_id, status, tonnage, cargo_type, pickup_address, delivery_address, agreed_price, currency, pickup_at, delivery_at, created_at")
+      ]);
+
+      if (!alive) return;
+
+      const results = [
+        driverResult, vehicleResult, documentResult,
+        paymentResult, profileResult, companyResult, loadResult
+      ];
+      const failed = results.find(result => result.error);
+
+      if (failed) {
+        setResourcesError("Yönetim verileri yüklenemedi: " + failed.error.message);
+        setResourcesLoading(false);
+        return;
+      }
+
+      const profileMap = new Map(
+        (profileResult.data || []).map(item => [item.id, item.full_name])
+      );
+      const companyMap = new Map(
+        (companyResult.data || []).map(item => [item.id, item.company_name])
+      );
+      const loadMap = new Map(
+        (loadResult.data || []).map(item => [item.id, item])
+      );
+      const vehicleMap = new Map(
+        (vehicleResult.data || []).map(item => [item.id, item])
+      );
+
+      setDrivers((driverResult.data || []).map(driver => ({
+        ...driver,
+        full_name: profileMap.get(driver.profile_id) || "İsimsiz sürücü",
+        company_name: companyMap.get(driver.company_id) || "Firma bulunamadı",
+        plate_number: vehicleMap.get(driver.vehicle_id)?.plate_number || "Araç atanmamış"
+      })));
+
+      const activeStatuses = ["assigned", "accepted", "loading", "in_transit"];
+      const completedStatuses = ["delivered", "completed"];
+
+      setVehicles((vehicleResult.data || []).map(vehicle => {
+        const relatedLoads = (loadResult.data || []).filter(
+          load => load.vehicle_id === vehicle.id
+        );
+        const activeLoad = relatedLoads
+          .filter(load => activeStatuses.includes(load.status))
+          .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+
+        return {
+          ...vehicle,
+          active_load_number: activeLoad?.load_number || "",
+          company_name: companyMap.get(vehicle.company_id) || "Firma bulunamadı",
+          assigned_driver: profileMap.get(vehicle.assigned_driver_id) || "Sürücü atanmamış",
+          has_active_load: relatedLoads.some(load => activeStatuses.includes(load.status)),
+          completed_load_count: relatedLoads.filter(load => completedStatuses.includes(load.status)).length,
+          load_history: [...relatedLoads].sort(
+            (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+          ),
+          last_load_number: [...relatedLoads].sort(
+            (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+=== GPS YUKLEME ===
+          vehicleResult,
+          driverResult,
+          loadResult,
+          evidenceResult,
+          profileResult,
+          companyResult,
+          gpsResult
+        ] = await Promise.all([
+          supabase.from("vehicles").select(
+            "id, plate_number, trailer_plate, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
+          ),
+          supabase.from("drivers").select(
+            "id, profile_id, vehicle_id, company_id, active, gps_sharing_enabled"
+          ),
+          supabase.from("loads").select(
+            "id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, driver_id, vehicle_id, cargo_type, tonnage, agreed_price, currency, status, carrier_company_id, created_at, pickup_at, delivery_at"
+          ),
+          supabase.from("load_stage_evidence").select(
+            "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason"
+          ).order("uploaded_at", { ascending: false }),
+          supabase.from("profiles").select("id, full_name"),
+          supabase.from("carrier_companies").select("id, company_name"),
+          supabase.rpc("get_live_vehicle_locations")
+        ]);
+
+        if (!alive) return;
+
+        const results = [
+          vehicleResult, driverResult, loadResult,
+          evidenceResult, profileResult, companyResult, gpsResult
+        ];
+        const failed = results.find(result => result.error);
+        if (failed) {
+          setTrackingError("Araç takip verileri yüklenemedi: " + failed.error.message);
+          return;
+        }
+
+        const vehicles = vehicleResult.data || [];
+        const drivers = driverResult.data || [];
+        const loads = loadResult.data || [];
+        const evidence = evidenceResult.data || [];
+        const profiles = new Map(
+          (profileResult.data || []).map(item => [item.id, item.full_name])
+        );
+        const companies = new Map(
+          (companyResult.data || []).map(item => [item.id, item.company_name])
+        );
+        const driverById = new Map(drivers.map(driver => [driver.id, driver]));
+        const driverByVehicle = new Map(
+          drivers.filter(driver => driver.vehicle_id)
+            .map(driver => [driver.vehicle_id, driver])
+        );
+        const evidenceByLoad = new Map();
+
+        evidence.forEach(item => {
+          if (!evidenceByLoad.has(item.load_id)) {
+            evidenceByLoad.set(item.load_id, []);
+          }
+          evidenceByLoad.get(item.load_id).push(item);
+        });
+
+        const enrichedLoads = loads.map(load => {
+          const driver = driverById.get(load.driver_id);
+          return {
+            ...load,
+            driver_name: driver
+              ? profiles.get(driver.profile_id) || "İsimsiz sürücü"
+              : "Sürücü atanmamış",
+            company_name: companies.get(load.carrier_company_id) || "Firma bulunamadı",
+            evidence: evidenceByLoad.get(load.id) || []
+          };
+        });
+
+        const activeStatuses = ["assigned", "accepted", "loading", "in_transit"];
+        const completedStatuses = ["delivered", "completed"];
+
+        const enrichedVehicles = vehicles.map(vehicle => {
+          const driver =
+            driverByVehicle.get(vehicle.id) ||
+            drivers.find(item => item.profile_id === vehicle.assigned_driver_id);
+
+          const relatedLoads = enrichedLoads.filter(
+            load => load.vehicle_id === vehicle.id
+          );
+
+          const currentLoad = relatedLoads.find(
+            load => activeStatuses.includes(load.status)
+          ) || null;
+
+          const completedLoads = relatedLoads
+            .filter(load => completedStatuses.includes(load.status))
+            .sort((a, b) =>
+              new Date(b.delivery_at || b.created_at || 0) -
+              new Date(a.delivery_at || a.created_at || 0)
+            );
+
+          return {
+            ...vehicle,
+            driver_id: driver?.id || null,
+            driver_name: driver
+              ? profiles.get(driver.profile_id) || "İsimsiz sürücü"
+              : "Sürücü atanmamış",
+            gps_sharing_enabled: Boolean(driver?.active && driver?.gps_sharing_enabled),
+            company_name: companies.get(vehicle.company_id) || "Firma bulunamadı",
+            current_load: currentLoad,
+            last_completed_load: completedLoads[0] || null,
+            category: currentLoad?.status === "in_transit"
+              ? "transit"
+              : currentLoad
+                ? "assigned"
+                : "available"
+          };
+        });
+
+        // RPC araç bazında son GPS kaydını döndürür.
+        // Sürücü aktif değilse veya GPS izni kapalıysa konum gösterilmez.
+        const consentByVehicle = new Map(
+          enrichedVehicles.map(vehicle => [
+            vehicle.id,
+            vehicle.gps_sharing_enabled
+          ])
+        );
+
+        const allowedLocations = (gpsResult.data || []).filter(location =>
+          consentByVehicle.get(location.vehicle_id) === true
+        );
+
+        setTrackingData({
+          vehicles: enrichedVehicles,
+          loads: enrichedLoads,
+          locations: allowedLocations,
+          evidence,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        if (alive) {
+          setTrackingError("Araç takip hatası: " + (error?.message || String(error)));
+        }
+      } finally {
+        refreshing = false;
+        if (alive) setTrackingLoading(false);
+      }
+    }
+
+    refreshTracking();
+    const timer = window.setInterval(refreshTracking, 20000);
+
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+=== ARAC BOLUMU ===
+                {activePage === "Araçlar" && !resourcesLoading && !resourcesError && (
+                  <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "12px", padding: "18px", marginBottom: "16px", boxShadow: "0 2px 8px rgba(15,23,42,0.04)" }}>
+                    <h3 style={{ margin: "0 0 14px", color: "#1e293b" }}>Plakaya Göre Araç ve Yük Sorgulama</h3>
+                    <form
+                      onSubmit={event => {
+                        event.preventDefault();
+                        setSearchedVehiclePlate(vehiclePlateSearch.trim());
+                      }}
+                      style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}
+                    >
+                      <input
+                        value={vehiclePlateSearch}
+                        onChange={event => setVehiclePlateSearch(event.target.value)}
+                        placeholder="Araç plakasını girin"
+                        style={{ flex: "1 1 260px", minWidth: 0, padding: "12px 14px", border: "1px solid #cbd5e1", borderRadius: "8px", fontSize: "14px" }}
+                      />
+                      <button type="submit" style={{ padding: "12px 24px", border: 0, borderRadius: "8px", background: "#D9A441", color: "#172033", fontWeight: 800, cursor: "pointer" }}>
+                        Ara
+                      </button>
+                    </form>
+
+                    {searchedVehiclePlate && (() => {
+                      const normalizePlate = value => (value || "").toLocaleUpperCase("tr-TR").replace(/\s+/g, "");
+                      const foundVehicle = vehicles.find(vehicle =>
+                        normalizePlate(vehicle.plate_number) === normalizePlate(searchedVehiclePlate)
+                      );
+
+                      return (
+                        <div style={{ overflowX: "auto", marginTop: "18px" }}>
+                          {foundVehicle ? (
+                            <table style={{ width: "100%", minWidth: "600px", borderCollapse: "collapse", textAlign: "left" }}>
+                              <thead>
+                                <tr style={{ background: "#f1f5f9" }}>
+                                  {["LUN Yük No", "Araç plakası", "Kasa ölçüleri", "Euro palet", "Bağlı firma", "Yük durumu"].map(label => (
+                                    <th key={label} style={{ padding: "13px 12px", fontSize: "12px", color: "#475569", borderBottom: "1px solid #e2e8f0" }}>{label}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                <tr>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.active_load_number || "Yük Yok"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.plate_number || "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>
+                                    {foundVehicle.length_mm != null && foundVehicle.width_mm != null && foundVehicle.height_mm != null
+                                      ? `${(foundVehicle.length_mm / 1000).toFixed(2)} × ${(foundVehicle.width_mm / 1000).toFixed(2)} × ${(foundVehicle.height_mm / 1000).toFixed(2)} m`
+                                      : "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>{foundVehicle.pallet_capacity ?? "-"}</td>
+                                  <td style={{ padding: "14px 12px", borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.company_name || "-"}
+                                  </td>
+                                  <td style={{ padding: "14px 12px", fontWeight: 800, color: foundVehicle.has_active_load ? "#15803d" : "#b45309", borderBottom: "1px solid #edf0f4" }}>
+                                    {foundVehicle.has_active_load ? "Yük Var" : "Boşta"}
+                                  </td>
+                                </tr>
+                              </tbody>
+                            </table>
+                          ) : (
+                            <p style={{ margin: 0, padding: "12px", color: "#b42318", fontWeight: 600 }}>
+                              Bu plakaya ait kayıtlı araç bulunamadı.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {activePage === "Araçlar" && !resourcesLoading && !resourcesError && (
+                  <div style={{
+                    background: "#fff",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "12px",
+                    overflowX: "auto",
+                    boxShadow: "0 2px 8px rgba(15,23,42,0.04)"
+                  }}>
+                    <div style={{ padding: "16px 18px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                      <h3 style={{ margin: 0 }}>Kayıtlı Araçlar ({vehicles.length})</h3>
+                    </div>
+                    {vehicles.length === 0 ? <p style={{ padding: "16px" }}>Kayıtlı araç bulunmuyor.</p> : (
+                      <table style={{ width: "100%", minWidth: "1250px", borderCollapse: "collapse", textAlign: "left" }}>
+                        <thead>
+                          <tr style={{ background: "#f1f5f9" }}>
+                            {["Plaka", "Dorse plakası", "Marka / Model", "Yıl", "Kapasite", "Kasa ölçüleri", "Euro palet", "Firma", "Sürücü", "Durum", "Aktif taşıma", "Son taşıdığı yük", "Tamamlanan taşıma", "Kademe bakım hakkı", "Sadakat programı"].map(label => (
+                              <th key={label} style={{ padding: "13px 12px", fontSize: "12px", color: "#475569", whiteSpace: "nowrap", borderBottom: "1px solid #e2e8f0" }}>{label}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        {vehicles.map((vehicle, index) => (
+                          <tbody key={vehicle.id}>
+                            <tr
+                              onClick={() => setExpandedVehicleId(
+                                expandedVehicleId === vehicle.id ? null : vehicle.id
+                              )}
+                              title="Geçmiş taşımaları görmek için tıklayın"
+                              style={{
+                                background: expandedVehicleId === vehicle.id ? "#eff6ff" : (index % 2 === 0 ? "#fff" : "#f8fafc"),
+                                cursor: "pointer"
+                              }}
+                            >
+                              <td style={{ padding: "13px 12px", fontWeight: 700, borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>{vehicle.plate_number || "-"}</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.trailer_plate || "-"}</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{[vehicle.brand, vehicle.model].filter(Boolean).join(" ") || "-"}</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4" }}>{vehicle.manufacture_year || "-"}</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>{vehicle.capacity_tons ?? "-"} ton</td>
+                              <td style={{ padding: "13px 12px", borderBottom: "1px solid #edf0f4", whiteSpace: "nowrap" }}>
+                                {vehicle.length_mm != null && vehicle.width_mm != null && vehicle.height_mm != null
+=== GPS FONKSIYONU ===

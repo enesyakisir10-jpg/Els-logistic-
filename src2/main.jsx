@@ -1,3 +1,4 @@
+import VehicleAreaSearch from "./VehicleAreaSearch.jsx";
 import React, { useState, useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -3760,7 +3761,7 @@ const inputStyle = {
                       <input
                         value={vehiclePlateSearch}
                         onChange={event => setVehiclePlateSearch(event.target.value)}
-                        placeholder="Araç plakasını girin"
+                        placeholder="Plaka, şehir veya ülke girin"
                         style={{ flex: "1 1 260px", minWidth: 0, padding: "12px 14px", border: "1px solid #cbd5e1", borderRadius: "8px", fontSize: "14px" }}
                       />
                       <button type="submit" style={{ padding: "12px 24px", border: 0, borderRadius: "8px", background: "#D9A441", color: "#172033", fontWeight: 800, cursor: "pointer" }}>
@@ -3809,9 +3810,7 @@ const inputStyle = {
                               </tbody>
                             </table>
                           ) : (
-                            <p style={{ margin: 0, padding: "12px", color: "#b42318", fontWeight: 600 }}>
-                              Bu plakaya ait kayıtlı araç bulunamadı.
-                            </p>
+                            <VehicleAreaSearch query={searchedVehiclePlate} vehicles={vehicles} drivers={drivers} supabase={supabase} />
                           )}
                         </div>
                       );
