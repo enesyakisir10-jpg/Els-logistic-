@@ -78,7 +78,7 @@ BEGIN
     p_load_id, cc.id, p_deadline
   FROM public.carrier_companies cc
   WHERE cc.approval_status = 'approved'
-    AND cc.carrier_level IN ('L1','L2')
+    AND cc.carrier_level IN (1,2)
   ON CONFLICT (load_id, carrier_company_id) DO UPDATE
   SET offer_status = 'pending',
       payment_option = NULL,
@@ -275,8 +275,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.claim_multi_carrier_load_for_driver(
   p_load_id uuid,
   p_driver_profile_id uuid,
-  p_vehicle_id uuid,
-  p_payment_option text
+  p_vehicle_id uuid
 )
 RETURNS void
 LANGUAGE plpgsql
@@ -286,6 +285,7 @@ AS $function$
 DECLARE
   v_company_id uuid;
   v_offer_status text;
+  v_payment_option text;
   v_quickpay_enabled boolean;
 BEGIN
   IF auth.uid() IS NULL OR public.current_app_role() <> 'carrier' THEN
@@ -305,10 +305,6 @@ BEGIN
     RAISE EXCEPTION 'Aktif ve onaylı firma kaydı bulunamadı.';
   END IF;
 
-  IF p_payment_option NOT IN ('standard','quickpay') THEN
-    RAISE EXCEPTION 'Geçerli ödeme seçeneği belirtilmelidir.';
-  END IF;
-
   -- Yük satırı kilidi, aynı yük için eşzamanlı kazanımları engeller.
   PERFORM 1
   FROM public.loads l
@@ -319,8 +315,8 @@ BEGIN
     RAISE EXCEPTION 'Yük bulunamadı.';
   END IF;
 
-  SELECT o.offer_status, l.quickpay_enabled
-  INTO v_offer_status, v_quickpay_enabled
+  SELECT o.offer_status, o.payment_option, l.quickpay_enabled
+  INTO v_offer_status, v_payment_option, v_quickpay_enabled
   FROM public.load_carrier_offers o
   JOIN public.loads l ON l.id = o.load_id
   WHERE o.load_id = p_load_id
@@ -331,7 +327,7 @@ BEGIN
     RAISE EXCEPTION 'Önce firmanıza gönderilen teklifi kabul etmelisiniz.';
   END IF;
 
-  IF p_payment_option = 'quickpay'
+  IF v_payment_option = 'quickpay'
      AND v_quickpay_enabled IS DISTINCT FROM TRUE THEN
     RAISE EXCEPTION 'Bu yükte QuickPay seçeneği bulunmuyor.';
   END IF;
@@ -351,7 +347,7 @@ BEGIN
   UPDATE public.loads
   SET carrier_company_id = v_company_id,
       carrier_offer_status = 'accepted',
-      selected_payment_type = p_payment_option
+      selected_payment_type = v_payment_option
   WHERE id = p_load_id;
 
   -- Mevcut sürücü/araç sahipliği, kapasite ve ön atama kontrolleri.
@@ -385,7 +381,7 @@ SET search_path TO ''
 AS $function$
 DECLARE
   v_company_id uuid;
-  v_level text;
+  v_level smallint;
 BEGIN
   IF auth.uid() IS NULL OR NOT COALESCE(
     public.current_app_role() = 'admin'
@@ -408,7 +404,7 @@ BEGIN
     )
   FOR UPDATE OF l;
 
-  IF NOT FOUND OR v_level IS DISTINCT FROM 'L3' THEN
+  IF NOT FOUND OR v_level IS DISTINCT FROM 3 THEN
     RAISE EXCEPTION 'Yalnızca L3 firmasına ait yükler doğrudan atanabilir.';
   END IF;
 
@@ -450,9 +446,9 @@ REVOKE ALL ON FUNCTION public.get_carrier_load_offers_v2()
 GRANT EXECUTE ON FUNCTION public.get_carrier_load_offers_v2()
   TO authenticated;
 
-REVOKE ALL ON FUNCTION public.claim_multi_carrier_load_for_driver(uuid,uuid,uuid,text)
+REVOKE ALL ON FUNCTION public.claim_multi_carrier_load_for_driver(uuid,uuid,uuid)
   FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.claim_multi_carrier_load_for_driver(uuid,uuid,uuid,text)
+GRANT EXECUTE ON FUNCTION public.claim_multi_carrier_load_for_driver(uuid,uuid,uuid)
   TO authenticated;
 
 REVOKE ALL ON FUNCTION public.assign_l3_load_to_driver(uuid,uuid,uuid)

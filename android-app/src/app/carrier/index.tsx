@@ -327,14 +327,16 @@ const [driverInviteToken, setDriverInviteToken] = useState('');
     setError('');
     setNotice('');
 
-    const { error: assignmentError } = await supabase.rpc(
-      'assign_my_carrier_load_to_driver',
-      {
-        p_load_id: loadId,
-        p_driver_profile_id: driverProfileId,
-        p_vehicle_id: vehicleId,
-      }
-    );
+    const rpcName =
+      carrierLevel === 3
+        ? 'assign_my_carrier_load_to_driver'
+        : 'claim_multi_carrier_load_for_driver';
+
+    const { error: assignmentError } = await supabase.rpc(rpcName, {
+      p_load_id: loadId,
+      p_driver_profile_id: driverProfileId,
+      p_vehicle_id: vehicleId,
+    });
 
     if (assignmentError) {
       setError(t.driverVehicleAssignError + ': ' + assignmentError.message);
