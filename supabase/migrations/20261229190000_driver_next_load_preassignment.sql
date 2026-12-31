@@ -163,6 +163,7 @@ SET search_path TO ''
 AS $function$
 DECLARE
   v_company_id uuid;
+  v_company_level smallint;
   v_driver_id uuid;
   v_load_company_id uuid;
   v_offer_status text;
@@ -177,7 +178,8 @@ BEGIN
     RAISE EXCEPTION 'Bu işlem için taşıyıcı firma yetkisi gereklidir.';
   END IF;
 
-  SELECT cc.id INTO v_company_id
+  SELECT cc.id, cc.carrier_level
+  INTO v_company_id, v_company_level
   FROM public.carrier_companies cc
   JOIN public.profiles p ON p.id = cc.owner_profile_id
   WHERE cc.owner_profile_id = auth.uid()
@@ -232,8 +234,24 @@ BEGIN
     RAISE EXCEPTION 'Bu yük firmanıza ait değil veya bulunamadı.';
   END IF;
 
-  IF v_offer_status IS DISTINCT FROM 'accepted' THEN
-    RAISE EXCEPTION 'Yük teklifiniz kabul edilmiş olmalıdır.';
+  IF v_company_level = 3 THEN
+    IF EXISTS (
+      SELECT 1
+      FROM public.load_carrier_offers o
+      WHERE o.load_id = p_load_id
+    ) THEN
+      RAISE EXCEPTION 'L3 firmasının doğrudan atama yükünde teklif kaydı bulunamaz.';
+    END IF;
+
+    UPDATE public.loads
+    SET carrier_offer_status = 'accepted',
+        selected_payment_type = 'standard',
+        standard_maturity_days = 30
+    WHERE id = p_load_id;
+  ELSE
+    IF v_offer_status IS DISTINCT FROM 'accepted' THEN
+      RAISE EXCEPTION 'Yük teklifiniz kabul edilmiş olmalıdır.';
+    END IF;
   END IF;
 
   IF v_load_status NOT IN ('created', 'rejected') THEN

@@ -193,7 +193,10 @@ $function$;
 
 
 -- Taşıyıcı paneli: yalnızca kendi firmasının tekliflerini döndürür.
-CREATE OR REPLACE FUNCTION public.get_carrier_load_offers_v2()
+-- Eski fonksiyonun dönüş tipi değiştiği için önce kaldırılır.
+DROP FUNCTION IF EXISTS public.get_carrier_load_offers_v2();
+
+CREATE FUNCTION public.get_carrier_load_offers_v2()
 RETURNS TABLE (
   load_id uuid,
   load_number text,
@@ -211,7 +214,10 @@ RETURNS TABLE (
   created_at timestamptz,
   delivery_at timestamptz,
   pickup_customs_location text,
-  delivery_customs_location text
+  delivery_customs_location text,
+  quickpay_enabled boolean,
+  quickpay_price numeric,
+  standard_maturity_days integer
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -255,7 +261,10 @@ BEGIN
     l.created_at,
     l.delivery_at,
     l.pickup_customs_location,
-    l.delivery_customs_location
+    l.delivery_customs_location,
+    l.quickpay_enabled,
+    l.quickpay_price,
+    l.standard_maturity_days
   FROM public.load_carrier_offers o
   JOIN public.loads l ON l.id = o.load_id
   WHERE o.carrier_company_id = v_company_id
@@ -284,6 +293,9 @@ SET search_path TO ''
 AS $function$
 DECLARE
   v_company_id uuid;
+  v_driver_id uuid;
+  v_vehicle_company_id uuid;
+  v_vehicle_assigned_driver_id uuid;
   v_offer_status text;
   v_payment_option text;
   v_quickpay_enabled boolean;
@@ -305,7 +317,39 @@ BEGIN
     RAISE EXCEPTION 'Aktif ve onaylı firma kaydı bulunamadı.';
   END IF;
 
-  -- Yük satırı kilidi, aynı yük için eşzamanlı kazanımları engeller.
+  -- Ortak kilit sırası: sürücü, araç, yük, teklif.
+  SELECT d.id INTO v_driver_id
+  FROM public.drivers d
+  JOIN public.profiles p ON p.id = d.profile_id
+  WHERE d.profile_id = p_driver_profile_id
+    AND d.company_id = v_company_id
+    AND d.active IS TRUE
+    AND p.active IS TRUE
+    AND p.role = 'driver'
+  LIMIT 1
+  FOR UPDATE OF d;
+
+  IF v_driver_id IS NULL THEN
+    RAISE EXCEPTION 'Seçilen sürücü firmanıza ait aktif bir sürücü değil.';
+  END IF;
+
+  SELECT v.company_id, v.assigned_driver_id
+  INTO v_vehicle_company_id, v_vehicle_assigned_driver_id
+  FROM public.vehicles v
+  WHERE v.id = p_vehicle_id
+    AND v.active IS TRUE
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_vehicle_company_id IS DISTINCT FROM v_company_id THEN
+    RAISE EXCEPTION 'Seçilen araç firmanıza ait aktif bir araç değil.';
+  END IF;
+
+  IF v_vehicle_assigned_driver_id IS NOT NULL
+     AND v_vehicle_assigned_driver_id <> v_driver_id THEN
+    RAISE EXCEPTION 'Seçilen araç başka bir sürücüye atanmış.';
+  END IF;
+
+  -- Sürücü ve araç kilitlendikten sonra yük kilitlenir.
   PERFORM 1
   FROM public.loads l
   WHERE l.id = p_load_id
@@ -382,6 +426,9 @@ AS $function$
 DECLARE
   v_company_id uuid;
   v_level smallint;
+  v_driver_company_id uuid;
+  v_vehicle_company_id uuid;
+  v_vehicle_driver_id uuid;
 BEGIN
   IF auth.uid() IS NULL OR NOT COALESCE(
     public.current_app_role() = 'admin'
@@ -391,6 +438,31 @@ BEGIN
     ), false
   ) THEN
     RAISE EXCEPTION 'Bu işlem için yetkiniz yok.';
+  END IF;
+
+  -- Ortak kilit sırası: sürücü, araç, yük.
+  SELECT d.company_id INTO v_driver_company_id
+  FROM public.drivers d
+  JOIN public.profiles p ON p.id = d.profile_id
+  WHERE d.id = p_driver_id
+    AND d.active IS TRUE
+    AND p.active IS TRUE
+    AND p.role = 'driver'
+  FOR UPDATE OF d;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Aktif sürücü hesabı bulunamadı.';
+  END IF;
+
+  SELECT v.company_id, v.assigned_driver_id
+  INTO v_vehicle_company_id, v_vehicle_driver_id
+  FROM public.vehicles v
+  WHERE v.id = p_vehicle_id
+    AND v.active IS TRUE
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Aktif araç bulunamadı.';
   END IF;
 
   SELECT l.carrier_company_id, cc.carrier_level
@@ -406,6 +478,16 @@ BEGIN
 
   IF NOT FOUND OR v_level IS DISTINCT FROM 3 THEN
     RAISE EXCEPTION 'Yalnızca L3 firmasına ait yükler doğrudan atanabilir.';
+  END IF;
+
+  IF v_company_id IS DISTINCT FROM v_driver_company_id
+     OR v_company_id IS DISTINCT FROM v_vehicle_company_id THEN
+    RAISE EXCEPTION 'Yük, sürücü ve araç aynı taşıyıcı şirkete ait olmalıdır.';
+  END IF;
+
+  IF v_vehicle_driver_id IS NOT NULL
+     AND v_vehicle_driver_id <> p_driver_id THEN
+    RAISE EXCEPTION 'Bu araç başka bir sürücüye atanmış.';
   END IF;
 
   IF EXISTS (
