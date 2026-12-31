@@ -1033,6 +1033,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     const { name, value } = event.target;
     if (name === "carrierCompanyId") {
       const selectedCompany = approvedCompanies.find(company => company.id === value);
+      setSelectedL12CompanyIds([]);
       setForm(previous => ({
         ...previous,
         carrierCompanyId: value,
@@ -1069,8 +1070,13 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   async function saveLoad(event) {
     event.preventDefault();
 
-    if (!form.carrierCompanyId) {
+    if (editingId !== null && !form.carrierCompanyId) {
       alert("Lütfen onaylı bir taşıyıcı firma seçin.");
+      return;
+    }
+
+    if (editingId === null && !form.carrierCompanyId && selectedL12CompanyIds.length === 0) {
+      alert("Lütfen en az bir L1/L2 veya bir L3 taşıyıcı firma seçin.");
       return;
     }
 
@@ -1113,13 +1119,11 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         setEditingId(null);
         alert("Taşıma kaydı Supabase üzerinde güncellendi.");
       } else {
-        const { error } = await supabase.rpc("create_carrier_load_offer", {
+        const commonOfferData = {
           p_load_number: `LUN-${Date.now()}`,
-          p_carrier_company_id: form.carrierCompanyId,
           p_pickup_address: form.pickup.trim(),
           p_delivery_address: form.destination.trim(),
           p_agreed_price: Number(form.price),
-          p_carrier_offer_deadline: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
           p_cargo_type: form.cargoType,
           p_cargo_description: form.details || null,
           p_tonnage: Number(form.tonnage),
@@ -1129,11 +1133,24 @@ const [activePage, setActivePage] = useState("Genel Bakış");
           p_delivery_at: deliveryDate.toISOString(),
           p_quickpay_enabled: quickpayEnabled,
           p_standard_maturity_days: form.standardMaturityDays.trim() ? Number(form.standardMaturityDays) : null
-        });
+        };
+
+        const { error } = form.carrierCompanyId
+          ? await supabase.rpc("create_carrier_load_offer", {
+              ...commonOfferData,
+              p_carrier_company_id: form.carrierCompanyId,
+              p_carrier_offer_deadline: new Date(Date.now() + 60 * 60 * 1000).toISOString()
+            })
+          : await supabase.rpc("create_multi_carrier_load_offer", {
+              ...commonOfferData,
+              p_carrier_company_ids: selectedL12CompanyIds
+            });
 
         if (error) throw error;
 
-        alert("Taşıma oluşturuldu ve taşıyıcı firmaya gönderildi.");
+        alert(form.carrierCompanyId
+          ? "Taşıma oluşturuldu ve L3 taşıyıcı firmaya gönderildi."
+          : `Taşıma oluşturuldu ve ${selectedL12CompanyIds.length} L1/L2 firmasına gönderildi.`);
       }
 
       const [
@@ -1207,6 +1224,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       });
 
       setQuickpayEnabled(false);
+      setSelectedL12CompanyIds([]);
       setShowForm(false);
       setViewingLoad(null);
     } catch (error) {
@@ -2007,15 +2025,52 @@ const inputStyle = {
                   gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))",
                   gap: "12px"
                 }}>
-                  <label style={labelStyle}>
-                    Onaylı taşıyıcı firma
-                    <select name="carrierCompanyId" value={form.carrierCompanyId} onChange={updateField} required style={inputStyle}>
-                      <option value="">Firma seçin</option>
-                      {approvedCompanies.map(company => (
-                        <option key={company.id} value={company.id}>{company.company_name}</option>
-                      ))}
-                    </select>
-                  </label>
+                  {editingId !== null ? (
+                    <label style={labelStyle}>
+                      Onaylı taşıyıcı firma
+                      <select name="carrierCompanyId" value={form.carrierCompanyId} onChange={updateField} required style={inputStyle}>
+                        <option value="">Firma seçin</option>
+                        {approvedCompanies.map(company => (
+                          <option key={company.id} value={company.id}>{company.company_name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <>
+                      <div style={{ ...labelStyle, gridColumn: "1 / -1" }}>
+                        L1 / L2 taşıyıcı firmalar (birden fazla seçebilirsiniz)
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "8px", marginTop: "8px" }}>
+                          {approvedCompanies.filter(company => [1, 2].includes(Number(company.carrier_level))).map(company => (
+                            <label key={company.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "10px", border: "1px solid #cbd5e1", borderRadius: "8px", fontWeight: 400 }}>
+                              <input
+                                type="checkbox"
+                                checked={selectedL12CompanyIds.includes(company.id)}
+                                onChange={event => {
+                                  setForm(previous => ({ ...previous, carrierCompanyId: "", standardMaturityDays: "" }));
+                                  setSelectedL12CompanyIds(previous =>
+                                    event.target.checked
+                                      ? [...previous, company.id]
+                                      : previous.filter(id => id !== company.id)
+                                  );
+                                }}
+                              />
+                              {company.company_name} (L{Number(company.carrier_level)})
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label style={labelStyle}>
+                        L3 taşıyıcı firma (tek seçim)
+                        <select name="carrierCompanyId" value={form.carrierCompanyId} onChange={updateField} style={inputStyle}>
+                          <option value="">L3 firma seçin (isteğe bağlı)</option>
+                          {approvedCompanies.filter(company => Number(company.carrier_level) === 3).map(company => (
+                            <option key={company.id} value={company.id}>{company.company_name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </>
+                  )}
 
                   <label style={labelStyle}>
                     Yükleme tarihi ve saati
