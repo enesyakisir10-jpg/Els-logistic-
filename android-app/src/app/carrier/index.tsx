@@ -2036,6 +2036,8 @@ if (bounds.length) map.fitBounds(bounds, {padding: [25, 25]});
         onAnnouncements={() => router.push('/carrier/announcements')}
         onLoyaltyProgram={() => router.push('/carrier/announcements')}
         onLoyaltyProgress={() => setShowLoyaltyDetails(true)}
+        showFreight
+        onFreight={() => router.push('/carrier/freight')}
       />
 
       <Modal

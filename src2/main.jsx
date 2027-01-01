@@ -23,6 +23,7 @@ const menu = [
   "Taşımalar",
   "Lunaris Freight",
   "Fabrika Yönetimi",
+  "Fabrika Başvuruları",
   "Taşıyıcı Firmalar",
   "Taşıyıcı Başvuruları",
   "Sürücüler",
@@ -209,6 +210,15 @@ function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
+  const [factoryApplicationOpen, setFactoryApplicationOpen] = useState(false);
+  const [factoryApplicationLoading, setFactoryApplicationLoading] = useState(false);
+  const [factoryApplicationError, setFactoryApplicationError] = useState("");
+  const [factoryApplicationNotice, setFactoryApplicationNotice] = useState("");
+  const [factoryApplicationForm, setFactoryApplicationForm] = useState({
+    company_name: "", contact_full_name: "", email: "",
+    phone: "", country: "", address: "", tax_number: "",
+    password: "", password_confirm: ""
+  });
   const [factoryLoadNumber, setFactoryLoadNumber] = useState("");
   const [factoryTracking, setFactoryTracking] = useState(null);
   const [factoryTrackingLoading, setFactoryTrackingLoading] = useState(false);
@@ -374,6 +384,10 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   const [newFactoryName, setNewFactoryName] = useState("");
   const [factoryMemberEmail, setFactoryMemberEmail] = useState("");
   const [selectedFactoryCompanyId, setSelectedFactoryCompanyId] = useState("");
+  const [factoryApplications, setFactoryApplications] = useState([]);
+  const [factoryApplicationsLoading, setFactoryApplicationsLoading] = useState(false);
+  const [factoryApplicationsError, setFactoryApplicationsError] = useState("");
+  const [factoryApplicationsNotice, setFactoryApplicationsNotice] = useState("");
 
   useEffect(() => {
     if (!currentUser || appRole !== "admin" || activePage !== "Fabrika Yönetimi") return;
@@ -394,6 +408,83 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     loadFactoryCompanies();
     return () => { alive = false; };
   }, [currentUser, appRole, activePage]);
+
+  useEffect(() => {
+    if (!currentUser || appRole !== "admin" || activePage !== "Fabrika Başvuruları") return;
+    let alive = true;
+    async function loadApplications() {
+      setFactoryApplicationsLoading(true);
+      setFactoryApplicationsError("");
+      const { data, error } = await supabase.functions.invoke("factory-applications", {
+        body: { action: "list" }
+      });
+      if (!alive) return;
+      if (error) setFactoryApplicationsError(error.message || "Başvurular yüklenemedi.");
+      else setFactoryApplications(data?.applications || []);
+      setFactoryApplicationsLoading(false);
+    }
+    loadApplications();
+    return () => { alive = false; };
+  }, [currentUser, appRole, activePage]);
+
+  async function handleFactoryApplicationSubmit(event) {
+    event.preventDefault();
+    setFactoryApplicationError("");
+    setFactoryApplicationNotice("");
+    if (factoryApplicationForm.password.length < 8) {
+      setFactoryApplicationError("Şifre en az 8 karakter olmalıdır.");
+      return;
+    }
+    if (factoryApplicationForm.password !== factoryApplicationForm.password_confirm) {
+      setFactoryApplicationError("Şifreler birbiriyle eşleşmiyor.");
+      return;
+    }
+    setFactoryApplicationLoading(true);
+    const { password_confirm, ...applicationData } = factoryApplicationForm;
+    const { data, error } = await supabase.functions.invoke("factory-applications", {
+      body: { action: "submit", ...applicationData }
+    });
+    if (error || data?.error) {
+      setFactoryApplicationError(data?.error || error?.message || "Başvuru gönderilemedi.");
+    } else {
+      setFactoryApplicationNotice(data?.message || "Başvurunuz alındı.");
+      setFactoryApplicationForm({
+        company_name: "", contact_full_name: "", email: "",
+        phone: "", country: "", address: "", tax_number: "",
+        password: "", password_confirm: ""
+      });
+      setFactoryApplicationOpen(false);
+    }
+    setFactoryApplicationLoading(false);
+  }
+
+  async function handleFactoryApplicationDecision(applicationId, action) {
+    setFactoryApplicationsError("");
+    setFactoryApplicationsNotice("");
+    let reason = "";
+    if (action === "reject") {
+      reason = window.prompt("Red nedeni (isteğe bağlı):") || "";
+      if (!window.confirm("Bu fabrika başvurusunu reddetmek istiyor musunuz?")) return;
+    } else if (!window.confirm("Başvuruyu onaylayıp fabrika hesabını etkinleştirmek istiyor musunuz?")) {
+      return;
+    }
+
+    setFactoryApplicationsLoading(true);
+    const { data, error } = await supabase.functions.invoke("factory-applications", {
+      body: { action, application_id: applicationId, reason }
+    });
+    if (error || data?.error) {
+      setFactoryApplicationsError(data?.error || error?.message || "İşlem tamamlanamadı.");
+    } else {
+      setFactoryApplicationsNotice(data?.message || "Başvuru güncellendi.");
+      const refreshed = await supabase.functions.invoke("factory-applications", {
+        body: { action: "list" }
+      });
+      if (refreshed.error) setFactoryApplicationsError(refreshed.error.message);
+      else setFactoryApplications(refreshed.data?.applications || []);
+    }
+    setFactoryApplicationsLoading(false);
+  }
 
   async function handleCreateFactoryCompany(event) {
     event.preventDefault();
@@ -1946,45 +2037,92 @@ const inputStyle = {
     return (
       <div style={{
         minHeight: "100vh",
-        background: "#101b30",
-        padding: "35px 20px",
+        width: "100%",
+        position: "relative",
+        backgroundImage: "linear-gradient(115deg, rgba(3,8,19,0.58), rgba(3,8,19,0.35)), url('/lunaris-truck-banner.png')",
+        backgroundSize: "cover",
+        backgroundPosition: "center center",
+        backgroundRepeat: "no-repeat",
+        backgroundAttachment: "fixed",
+        padding: "30px clamp(16px, 4vw, 65px)",
         boxSizing: "border-box",
         fontFamily: "Arial, sans-serif"
       }}>
         <div style={{
-          maxWidth: "1050px",
+          maxWidth: "1350px",
+          minHeight: "calc(100vh - 60px)",
           margin: "0 auto",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "flex-start",
-          flexWrap: "wrap",
-          gap: "24px"
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 390px), 1fr))",
+          alignContent: "center",
+          alignItems: "center",
+          gap: "24px",
+          position: "relative",
+          zIndex: 1
         }}>
-          <form onSubmit={handleLogin} style={{
-            width: "100%",
-            maxWidth: "390px",
-            background: "white",
-            padding: "30px",
-            borderRadius: "12px",
-            boxSizing: "border-box"
+          <div style={{
+            gridColumn: "1 / -1",
+            position: "relative",
+            display: "flex",
+            alignItems: "center",
+            minHeight: "125px",
+            padding: "12px 0 20px",
+            filter: "drop-shadow(0 3px 8px rgba(0,0,0,0.85))"
           }}>
-            <img
-              src={nFirtinaLogo}
-              alt="LUNARIS GROUP"
-              style={{
-                display: "block",
-                width: "170px",
-                maxWidth: "100%",
-                height: "auto",
-                objectFit: "contain",
-                margin: "0 auto 20px"
-              }}
-            />
-            <h2 style={{ marginTop: 0, color: "#172033" }}>Yönetici Girişi</h2>
-            <p style={{ color: "#64748b", fontSize: "14px", marginBottom: "25px" }}>
+            <div style={{
+              position: "absolute",
+              top: "12px",
+              right: "0",
+              textAlign: "right",
+              color: "#e4bd68",
+              fontSize: "clamp(30px, 5vw, 60px)",
+              fontWeight: 900,
+              letterSpacing: "clamp(2px, 0.6vw, 7px)",
+              lineHeight: 1.05,
+              textShadow: "0 3px 12px rgba(0,0,0,0.9)"
+            }}>
+              <div style={{ fontSize: "clamp(30px, 5vw, 60px)" }}>LUNARIS GROUP</div>
+              <div style={{ fontSize: "clamp(10px, 1.3vw, 15px)", letterSpacing: "4px", marginTop: "9px", color: "#f1dfb5" }}>LOGISTICS</div>
+            </div>
+          </div>
+          <form onSubmit={handleLogin} style={{
+            gridColumn: "1",
+            width: "100%",
+            maxWidth: "none",
+            background: "rgba(8, 24, 48, 0.78)",
+            backdropFilter: "blur(16px)",
+            WebkitBackdropFilter: "blur(16px)",
+            color: "#f8fafc",
+            border: "1px solid rgba(218,177,91,0.75)",
+            padding: "clamp(22px, 3vw, 34px)",
+            borderRadius: "18px",
+            boxSizing: "border-box",
+            boxShadow: "0 18px 55px rgba(0,0,0,0.48)"
+          }}>
+            <div style={{
+              width: "100%",
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              marginBottom: "22px"
+            }}>
+              <img
+                src="/lunaris-logo-transparent.png"
+                alt="LUNARIS GROUP logosu"
+                style={{
+                  display: "block",
+                  width: "clamp(130px, 16vw, 190px)",
+                  maxHeight: "150px",
+                  objectFit: "contain",
+                  background: "transparent"
+                }}
+              />
+            </div>
+            <h2 style={{ marginTop: 0, color: "#f3d58d" }}>Yönetici ve Tedarikçi Girişi</h2>
+            <p style={{ color: "#d1d9e6", fontSize: "14px", marginBottom: "25px" }}>
               Yönetim paneline erişmek için giriş yapın.
             </p>
-            <label style={labelStyle}>
+            <label style={{ ...labelStyle, color: "#f1e7d0" }}>
               E-posta
               <input
                 type="email"
@@ -1995,7 +2133,7 @@ const inputStyle = {
                 style={inputStyle}
               />
             </label>
-            <label style={labelStyle}>
+            <label style={{ ...labelStyle, color: "#f1e7d0" }}>
               Şifre
               <input
                 type="password"
@@ -2020,39 +2158,124 @@ const inputStyle = {
             >
               {loginLoading ? "Giriş yapılıyor..." : "Giriş Yap"}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFactoryApplicationOpen(value => !value);
+                setFactoryApplicationError("");
+                setFactoryApplicationNotice("");
+              }}
+              style={{
+                width: "100%", marginTop: "12px", padding: "11px",
+                border: "1px solid #c9a452", borderRadius: "8px",
+                background: "rgba(3,12,28,0.72)", color: "#e4bd68",
+                fontWeight: 700, cursor: "pointer"
+              }}
+            >
+              {factoryApplicationOpen ? "Başvuru formunu kapat" : "Fabrika Başvurusu"}
+            </button>
           </form>
 
+          {factoryApplicationOpen && (
+            <form onSubmit={handleFactoryApplicationSubmit} style={{
+              gridColumn: "1 / -1",
+              width: "100%", maxWidth: "760px", justifySelf: "center",
+              background: "rgba(8, 24, 48, 0.88)",
+              backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
+              color: "#f8fafc",
+              border: "1px solid rgba(218,177,91,0.75)",
+              padding: "25px", borderRadius: "16px", boxSizing: "border-box",
+              boxShadow: "0 14px 40px rgba(0,0,0,0.45)"
+            }}>
+              <h3 style={{ marginTop: 0, color: "#ffffff" }}>Fabrika başvuru formu</h3>
+              <p style={{ color: "#ffffff", fontSize: "13px" }}>
+                Şirket ve yetkili iletişim bilgilerinizi doldurun.
+              </p>
+              {[
+                ["company_name", "Şirketin tam ticari unvanı", "text", "Örn. ABC Lojistik ve Sanayi Ltd. Şti."],
+                ["contact_full_name", "Yetkili kişinin adı ve soyadı", "text", "Örn. Ahmet Yılmaz"],
+                ["email", "İş e-posta adresi", "email", "ornek@sirket.com"],
+                ["password", "Şifre (en az 8 karakter)", "password", "Giriş şifrenizi belirleyin"],
+                ["password_confirm", "Şifre tekrarı", "password", "Şifrenizi tekrar girin"],
+                ["phone", "Telefon numarası", "tel", "+90 5XX XXX XX XX"],
+                ["country", "Şirketin bulunduğu ülke", "text", "Örn. Türkiye"],
+                ["address", "Şirketin açık adresi", "text", "Cadde, sokak, bina no, şehir ve posta kodu"],
+                ["tax_number", "Vergi veya şirket kayıt numarası", "text", "Vergi numarası / ticaret sicil numarası"]
+              ].map(([key, label, type, placeholder]) => (
+                <label key={key} style={{
+                  display: "block", marginBottom: "14px",
+                  color: "#ffffff", fontSize: "13px", fontWeight: 700
+                }}>
+                  {label}
+                  <input
+                    type={type}
+                    required
+                    maxLength={key === "address" ? 500 : 254}
+                    placeholder={placeholder}
+                    value={factoryApplicationForm[key]}
+                    onChange={event => setFactoryApplicationForm(prev => ({
+                      ...prev, [key]: event.target.value
+                    }))}
+                    style={{
+                      ...inputStyle,
+                      display: "block",
+                      color: "#172033",
+                      backgroundColor: "#ffffff",
+                      border: "1px solid #94a3b8",
+                      fontSize: "14px",
+                      outlineColor: "#2456a6"
+                    }}
+                  />
+                </label>
+              ))}
+              {factoryApplicationError && (
+                <p style={{ color: "#b42318", fontSize: "13px" }}>{factoryApplicationError}</p>
+              )}
+              <button type="submit" disabled={factoryApplicationLoading} style={{
+                ...buttonStyle, width: "100%",
+                opacity: factoryApplicationLoading ? 0.6 : 1
+              }}>
+                {factoryApplicationLoading ? "Gönderiliyor..." : "Başvuruyu Gönder"}
+              </button>
+            </form>
+          )}
+
           <div style={{
+            gridColumn: "2",
             width: "100%",
-            maxWidth: "590px",
-            background: "white",
-            padding: "30px",
-            borderRadius: "12px",
-            boxSizing: "border-box"
+            background: "rgba(8, 24, 48, 0.82)",
+            backdropFilter: "blur(16px)",
+            WebkitBackdropFilter: "blur(16px)",
+            color: "#f8fafc",
+            border: "1px solid rgba(218,177,91,0.75)",
+            padding: "clamp(22px, 3vw, 34px)",
+            borderRadius: "18px",
+            boxSizing: "border-box",
+            boxShadow: "0 18px 55px rgba(0,0,0,0.48)"
           }}>
             <div style={{
-              borderBottom: "1px solid #e2e8f0",
+              borderBottom: "1px solid rgba(218,177,91,0.4)",
               paddingBottom: "18px",
               marginBottom: "22px"
             }}>
               <div style={{
-                color: "#b88924",
+                color: "#e4bd68",
                 fontSize: "12px",
                 fontWeight: "bold",
                 letterSpacing: "2px"
               }}>
                 LUNARIS GROUP
               </div>
-              <h2 style={{ margin: "8px 0", color: "#172033" }}>
+              <h2 style={{ margin: "8px 0", color: "#f3d58d" }}>
                 Fabrika Yük Takibi
               </h2>
-              <p style={{ color: "#64748b", fontSize: "14px", margin: 0 }}>
+              <p style={{ color: "#d1d9e6", fontSize: "14px", margin: 0 }}>
                 Taşımanızın güncel durumunu ve onaylanmış belgelerini görüntüleyin.
               </p>
             </div>
 
             <form onSubmit={handleFactoryTrack}>
-              <label style={labelStyle}>
+              <label style={{ ...labelStyle, color: "#f1e7d0" }}>
                 LUN Yük Numarası
                 <input
                   type="text"
@@ -2080,7 +2303,8 @@ const inputStyle = {
                 style={{
                   ...buttonStyle,
                   width: "100%",
-                  background: "#b88924",
+                  background: "#a98232",
+                  color: "#ffffff",
                   opacity: factoryTrackingLoading ? 0.6 : 1
                 }}
               >
@@ -4100,6 +4324,70 @@ const inputStyle = {
             marginTop: "25px"
           }}>
             <h3>{activePage}</h3>
+            {activePage === "Fabrika Başvuruları" && appRole === "admin" && (
+              <div style={{ marginTop: "20px" }}>
+                {factoryApplicationsError && <p style={{ color: "#b42318" }}>{factoryApplicationsError}</p>}
+                {factoryApplicationsNotice && <p style={{ color: "#067647" }}>{factoryApplicationsNotice}</p>}
+                {factoryApplicationsLoading ? <p>Başvurular yükleniyor...</p> : (
+                  <div style={{ display: "grid", gap: "14px" }}>
+                    {factoryApplications.map(application => (
+                      <article key={application.id} style={{
+                        border: "1px solid #e2e8f0", borderRadius: "10px",
+                        padding: "18px", background: "#fff"
+                      }}>
+                        <div style={{
+                          display: "flex", justifyContent: "space-between",
+                          gap: "12px", flexWrap: "wrap"
+                        }}>
+                          <strong>{application.company_name}</strong>
+                          <span style={{ fontSize: "13px", color:
+                            application.status === "approved" ? "#067647" :
+                            application.status === "rejected" ? "#b42318" : "#946c17"
+                          }}>
+                            {application.status === "pending" ? "Bekliyor" :
+                             application.status === "approved" ? "Onaylandı" : "Reddedildi"}
+                          </span>
+                        </div>
+                        <div style={{
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))",
+                          gap: "9px", marginTop: "14px", fontSize: "13px",
+                          color: "#475569"
+                        }}>
+                          <div><strong>Yetkili:</strong> {application.contact_full_name}</div>
+                          <div><strong>E-posta:</strong> {application.email}</div>
+                          <div><strong>Telefon:</strong> {application.phone}</div>
+                          <div><strong>Ülke:</strong> {application.country}</div>
+                          <div><strong>Vergi / kayıt no:</strong> {application.tax_number}</div>
+                          <div><strong>Başvuru:</strong> {application.created_at ? new Date(application.created_at).toLocaleString("tr-TR") : "-"}</div>
+                          <div style={{ gridColumn: "1 / -1" }}><strong>Adres:</strong> {application.address}</div>
+                        </div>
+                        {application.status === "pending" && (
+                          <div style={{ display: "flex", gap: "9px", marginTop: "16px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              disabled={factoryApplicationsLoading}
+                              onClick={() => handleFactoryApplicationDecision(application.id, "approve")}
+                              style={{ padding: "10px 16px", border: 0, borderRadius: "7px", background: "#067647", color: "white", cursor: "pointer" }}
+                            >Onayla ve davet gönder</button>
+                            <button
+                              type="button"
+                              disabled={factoryApplicationsLoading}
+                              onClick={() => handleFactoryApplicationDecision(application.id, "reject")}
+                              style={{ padding: "10px 16px", border: 0, borderRadius: "7px", background: "#b42318", color: "white", cursor: "pointer" }}
+                            >Reddet</button>
+                          </div>
+                        )}
+                        {application.rejection_reason && (
+                          <p style={{ color: "#b42318", fontSize: "13px" }}>Red nedeni: {application.rejection_reason}</p>
+                        )}
+                      </article>
+                    ))}
+                    {!factoryApplications.length && <p>Henüz fabrika başvurusu bulunmuyor.</p>}
+                  </div>
+                )}
+              </div>
+            )}
             {activePage === "Fabrika Yönetimi" && appRole === "admin" && (
               <div style={{ marginTop: "20px", maxWidth: "900px" }}>
                 <div style={{ background: "#f7f9fc", padding: "20px", borderRadius: "10px", marginBottom: "20px" }}>

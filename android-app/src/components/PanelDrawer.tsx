@@ -23,6 +23,8 @@ type PanelDrawerProps = {
   onAnnouncements: () => void;
   onLoyaltyProgram: () => void;
   onLoyaltyProgress: () => void;
+  showFreight?: boolean;
+  onFreight?: () => void;
 };
 
 export default function PanelDrawer({
@@ -31,6 +33,8 @@ export default function PanelDrawer({
   onAnnouncements,
   onLoyaltyProgram,
   onLoyaltyProgress,
+  showFreight = false,
+  onFreight,
 }: PanelDrawerProps) {
   const openSupport = () => {
     void Linking.openURL('mailto:lunarisgroup1@gmail.com');
@@ -96,6 +100,7 @@ export default function PanelDrawer({
             <Text style={styles.subtitle}>MENÜ</Text>
           </View>
 
+          {showFreight && onFreight && item('Lunaris Freight', onFreight)}
           {item('Bilgilendirmeler', onAnnouncements)}
           {item('Sadakat Programı', onLoyaltyProgram)}
           {item('Sadakat İlerlemesi', onLoyaltyProgress)}

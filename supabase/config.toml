@@ -3,3 +3,6 @@ verify_jwt = false
 
 [functions.factory-load-tracking]
 verify_jwt = false
+
+[functions.factory-applications]
+verify_jwt = false

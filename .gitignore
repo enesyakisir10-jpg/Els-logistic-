@@ -12,3 +12,6 @@ supabase/.temp/
 *.backup
 
 src2/main.jsx.backup-*
+
+# Local Netlify folder
+.netlify
