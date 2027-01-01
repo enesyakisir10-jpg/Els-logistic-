@@ -21,6 +21,8 @@ const loadStatuses = [
 const menu = [
   "Genel Bakış",
   "Taşımalar",
+  "Lunaris Freight",
+  "Fabrika Yönetimi",
   "Taşıyıcı Firmalar",
   "Taşıyıcı Başvuruları",
   "Sürücüler",
@@ -31,6 +33,36 @@ const menu = [
   "Ödemeler",
   "Ayarlar"
 ];
+
+
+const freightQuickPayEurope = new Set([
+  "germany","almanya","de","france","fransa","fr",
+  "netherlands","hollanda","nl","belgium","belçika","belcika","be",
+  "luxembourg","lüxemburg","lu","austria","avusturya","at",
+  "switzerland","isviçre","isvicre","ch","italy","italya","it",
+  "spain","ispanya","es","portugal","portekiz","pt",
+  "united kingdom","uk","birleşik krallık","birlesik krallik","gb",
+  "ireland","irlanda","ie","poland","polonya","pl",
+  "czechia","çekya","cekya","cz","slovakia","slovakya","sk",
+  "hungary","macaristan","hu","romania","romanya","ro",
+  "bulgaria","bulgaristan","bg","greece","yunanistan","gr",
+  "denmark","danimarka","dk","sweden","isveç","isvec","se",
+  "norway","norveç","norvec","no","finland","finlandiya","fi",
+  "estonia","estonya","ee","latvia","letonya","lv",
+  "lithuania","litvanya","lt","slovenia","slovenya","si",
+  "croatia","hırvatistan","hirvatistan","hr","serbia","sırbistan","sirbistan","rs",
+  "bosnia and herzegovina","bosna hersek","ba",
+  "north macedonia","kuzey makedonya","mk","montenegro","karadağ","karadag","me",
+  "albania","arnavutluk","al","ukraine","ukrayna","ua",
+  "moldova","md","iceland","izlanda","is"
+]);
+
+function isEuropeToTurkeyFreight(load) {
+  const pickup = String(load.pickup_country || "").trim().toLowerCase();
+  const delivery = String(load.delivery_country || "").trim().toLowerCase();
+  return freightQuickPayEurope.has(pickup) &&
+    ["turkey", "türkiye", "turkiye", "tr"].includes(delivery);
+}
 
 
 function VehicleTrackingMap({ locations, focusVehicleId = null }) {
@@ -158,6 +190,20 @@ function VehicleTrackingMap({ locations, focusVehicleId = null }) {
 
 function App() {
   const [currentUser, setCurrentUser] = useState(null);
+  const [appRole, setAppRole] = useState(null);
+  const [factoryContext, setFactoryContext] = useState(null);
+  const [factoryLoads, setFactoryLoads] = useState([]);
+  const [factoryLoadsLoading, setFactoryLoadsLoading] = useState(false);
+  const [factoryLoadsError, setFactoryLoadsError] = useState("");
+  const [factoryLoadsNotice, setFactoryLoadsNotice] = useState("");
+  const [factoryForm, setFactoryForm] = useState({
+    pickup_address: "", pickup_city: "", pickup_country: "",
+    delivery_address: "", delivery_city: "", delivery_country: "",
+    cargo_type: "", cargo_description: "", tonnage: "",
+    pickup_at: "", delivery_at: "", customs_location: "",
+    initial_factory_price: ""
+  });
+
   const [authLoading, setAuthLoading] = useState(true);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
@@ -194,11 +240,44 @@ function App() {
 
       if (!alive) return;
 
-      if (error || !profile || profile.active !== true || profile.role !== "admin") {
+      if (error || !profile || profile.active !== true) {
         await supabase.auth.signOut();
         if (alive) {
           setCurrentUser(null);
-          setLoginError("Bu hesap için yönetici erişimi bulunmuyor.");
+          setAppRole(null);
+          setFactoryContext(null);
+          setLoginError("Bu hesap için erişim yetkisi bulunmuyor.");
+          setAuthLoading(false);
+        }
+        return;
+      }
+
+      if (profile.role === "admin" || profile.role === "staff" || profile.role === "driver" || profile.role === "carrier") {
+        setAppRole(profile.role);
+        setFactoryContext(null);
+      } else if (profile.role === "factory") {
+        const { data: factoryRows, error: factoryError } = await supabase.rpc("get_my_factory_context");
+        const factory = Array.isArray(factoryRows) ? factoryRows[0] : null;
+        if (factoryError || !factory) {
+          await supabase.auth.signOut();
+          if (alive) {
+            setCurrentUser(null);
+            setAppRole(null);
+            setFactoryContext(null);
+            setLoginError("Bu hesap için fabrika erişimi bulunmuyor.");
+            setAuthLoading(false);
+          }
+          return;
+        }
+        setAppRole("factory");
+        setFactoryContext(factory);
+      } else {
+        await supabase.auth.signOut();
+        if (alive) {
+          setCurrentUser(null);
+          setAppRole(null);
+          setFactoryContext(null);
+          setLoginError("Geçersiz hesap rolü.");
           setAuthLoading(false);
         }
         return;
@@ -276,6 +355,141 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   const [loads, setLoads] = useState([]);
   const [loadsLoading, setLoadsLoading] = useState(false);
   const [loadsError, setLoadsError] = useState("");
+  const [freightLoads, setFreightLoads] = useState([]);
+  const [freightLoading, setFreightLoading] = useState(false);
+  const [freightError, setFreightError] = useState("");
+  const [freightNotice, setFreightNotice] = useState("");
+  const [freightOfferPrices, setFreightOfferPrices] = useState({});
+  const [freightQuickPay, setFreightQuickPay] = useState({});
+  const [carrierFreightLoads, setCarrierFreightLoads] = useState([]);
+  const [carrierFreightLoading, setCarrierFreightLoading] = useState(false);
+  const [carrierFreightError, setCarrierFreightError] = useState("");
+  const [carrierFreightNotice, setCarrierFreightNotice] = useState("");
+  const [carrierFreightPaymentOptions, setCarrierFreightPaymentOptions] = useState({});
+  const [carrierFreightBusyId, setCarrierFreightBusyId] = useState(null);
+  const [factoryCompanies, setFactoryCompanies] = useState([]);
+  const [factoryAdminLoading, setFactoryAdminLoading] = useState(false);
+  const [factoryAdminError, setFactoryAdminError] = useState("");
+  const [factoryAdminNotice, setFactoryAdminNotice] = useState("");
+  const [newFactoryName, setNewFactoryName] = useState("");
+  const [factoryMemberEmail, setFactoryMemberEmail] = useState("");
+  const [selectedFactoryCompanyId, setSelectedFactoryCompanyId] = useState("");
+
+  useEffect(() => {
+    if (!currentUser || appRole !== "admin" || activePage !== "Fabrika Yönetimi") return;
+    let alive = true;
+    async function loadFactoryCompanies() {
+      setFactoryAdminLoading(true);
+      const { data, error } = await supabase.rpc("admin_get_factory_companies");
+      if (!alive) return;
+      if (error) setFactoryAdminError(error.message);
+      else {
+        const rows = Array.isArray(data) ? data : [];
+        setFactoryCompanies(rows);
+        setFactoryAdminError("");
+        if (!selectedFactoryCompanyId && rows.length) setSelectedFactoryCompanyId(rows[0].id);
+      }
+      setFactoryAdminLoading(false);
+    }
+    loadFactoryCompanies();
+    return () => { alive = false; };
+  }, [currentUser, appRole, activePage]);
+
+  async function handleCreateFactoryCompany(event) {
+    event.preventDefault();
+    setFactoryAdminError("");
+    setFactoryAdminNotice("");
+    if (!newFactoryName.trim()) return setFactoryAdminError("Fabrika şirket adını girin.");
+    setFactoryAdminLoading(true);
+    const { data, error } = await supabase.rpc("admin_create_factory_company", {
+      p_company_name: newFactoryName.trim()
+    });
+    if (error) setFactoryAdminError(error.message);
+    else {
+      setNewFactoryName("");
+      setSelectedFactoryCompanyId(data);
+      setFactoryAdminNotice("Fabrika şirketi oluşturuldu.");
+      const refreshed = await supabase.rpc("admin_get_factory_companies");
+      if (!refreshed.error) setFactoryCompanies(Array.isArray(refreshed.data) ? refreshed.data : []);
+    }
+    setFactoryAdminLoading(false);
+  }
+
+  async function handleAddFactoryMember(event) {
+    event.preventDefault();
+    setFactoryAdminError("");
+    setFactoryAdminNotice("");
+    if (!selectedFactoryCompanyId) return setFactoryAdminError("Önce bir fabrika seçin.");
+    if (!factoryMemberEmail.trim()) return setFactoryAdminError("Kullanıcı e-posta adresini girin.");
+    setFactoryAdminLoading(true);
+    const { error } = await supabase.rpc("admin_add_factory_member", {
+      p_factory_company_id: selectedFactoryCompanyId,
+      p_user_email: factoryMemberEmail.trim()
+    });
+    if (error) setFactoryAdminError(error.message);
+    else {
+      setFactoryMemberEmail("");
+      setFactoryAdminNotice("Kullanıcı fabrikaya bağlandı.");
+      const refreshed = await supabase.rpc("admin_get_factory_companies");
+      if (!refreshed.error) setFactoryCompanies(Array.isArray(refreshed.data) ? refreshed.data : []);
+    }
+    setFactoryAdminLoading(false);
+  }
+
+
+  async function runFreightAdminAction(rpcName, loadId, price, quickpayEnabled = false) {
+    setFreightError("");
+    setFreightNotice("");
+
+    const args = { p_freight_load_id: loadId };
+    if (price !== undefined) args.p_offered_price = Number(price);
+    if (rpcName === "admin_publish_freight_load") args.p_quickpay_enabled = quickpayEnabled;
+
+    const { error } = await supabase.rpc(rpcName, args);
+
+    if (error) {
+      setFreightError(error.message);
+      return;
+    }
+
+    const { data, error: refreshError } = await supabase.rpc(
+      "admin_get_lunaris_freight_loads"
+    );
+
+    if (refreshError) {
+      setFreightError(refreshError.message);
+      return;
+    }
+
+    setFreightLoads(Array.isArray(data) ? data : []);
+    setFreightNotice("İşlem başarıyla tamamlandı.");
+  }
+
+  async function acceptCarrierFreight(load) {
+    setCarrierFreightError("");
+    setCarrierFreightNotice("");
+    setCarrierFreightBusyId(load.freight_load_id);
+
+    try {
+      const { error } = await supabase.rpc("accept_lunaris_freight_load", {
+        p_freight_load_id: load.freight_load_id,
+        p_payment_option: carrierFreightPaymentOptions[load.freight_load_id] || "standard"
+      });
+
+      if (error) throw error;
+
+      const { data, error: refreshError } = await supabase.rpc("get_my_lunaris_freight_loads");
+      if (refreshError) throw refreshError;
+
+      setCarrierFreightLoads(Array.isArray(data) ? data : []);
+      setCarrierFreightNotice("Yük başarıyla kabul edildi.");
+    } catch (error) {
+      setCarrierFreightError(error.message || "Yük kabul edilemedi.");
+    } finally {
+      setCarrierFreightBusyId(null);
+    }
+  }
+
   const [approvedCompanies, setApprovedCompanies] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
@@ -444,6 +658,76 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       alive = false;
     };
   }, [currentUser, activePage]);
+
+  useEffect(() => {
+    if (!currentUser || appRole !== "factory") return;
+    let alive = true;
+    async function loadFactoryFreight() {
+      const { data, error } = await supabase.rpc("get_my_factory_freight_loads");
+      if (!alive) return;
+      if (error) setFactoryLoadsError(error.message);
+      else {
+        setFactoryLoads(Array.isArray(data) ? data : []);
+        setFactoryLoadsError("");
+      }
+      setFactoryLoadsLoading(false);
+    }
+    setFactoryLoadsLoading(true);
+    loadFactoryFreight();
+    const timer = window.setInterval(loadFactoryFreight, 20000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [currentUser, appRole]);
+
+  useEffect(() => {
+    if (!currentUser || appRole !== "admin" || activePage !== "Lunaris Freight") return;
+
+    let alive = true;
+
+    async function loadFreightData() {
+      setFreightLoading(true);
+      setFreightError("");
+
+      const { data, error } = await supabase.rpc("admin_get_lunaris_freight_loads");
+
+      if (!alive) return;
+
+      if (error) {
+        setFreightError("Lunaris Freight yükleri alınamadı: " + error.message);
+      } else {
+        setFreightLoads(Array.isArray(data) ? data : []);
+      }
+
+      setFreightLoading(false);
+    }
+
+    loadFreightData();
+
+    return () => {
+      alive = false;
+    };
+  }, [currentUser, activePage]);
+
+  useEffect(() => {
+    if (!currentUser || appRole !== "carrier" || activePage !== "Lunaris Freight") return;
+
+    let alive = true;
+    async function loadCarrierFreight() {
+      setCarrierFreightLoading(true);
+      const { data, error } = await supabase.rpc("get_my_lunaris_freight_loads");
+      if (!alive) return;
+      if (error) {
+        setCarrierFreightError("Freight yükleri alınamadı: " + error.message);
+      } else {
+        setCarrierFreightLoads(Array.isArray(data) ? data : []);
+        setCarrierFreightError("");
+      }
+      setCarrierFreightLoading(false);
+    }
+
+    loadCarrierFreight();
+    const timer = window.setInterval(loadCarrierFreight, 20000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [currentUser, appRole, activePage]);
 
   useEffect(() => {
     if (!currentUser || (activePage !== "Taşıyıcı Başvuruları" && activePage !== "Genel Bakış")) return;
@@ -1387,9 +1671,26 @@ function removeCarrierVehicle(id, index) {
         .eq("id", data.user.id)
         .maybeSingle();
 
-      if (profileError || !profile || profile.active !== true || profile.role !== "admin") {
+      if (profileError || !profile || profile.active !== true) {
         await supabase.auth.signOut();
         throw new Error("Bu hesap için yönetici erişimi bulunmuyor.");
+      }
+
+      if (["admin", "staff", "driver", "carrier"].includes(profile.role)) {
+        setAppRole(profile.role);
+        setFactoryContext(null);
+      } else if (profile.role === "factory") {
+        const { data: factoryRows, error: factoryError } = await supabase.rpc("get_my_factory_context");
+        const factory = Array.isArray(factoryRows) ? factoryRows[0] : null;
+        if (factoryError || !factory) {
+          await supabase.auth.signOut();
+          throw new Error("Bu hesap için fabrika erişimi bulunmuyor.");
+        }
+        setAppRole("factory");
+        setFactoryContext(factory);
+      } else {
+        await supabase.auth.signOut();
+        throw new Error("Geçersiz hesap rolü.");
       }
 
       setCurrentUser(data.user);
@@ -1435,6 +1736,70 @@ function removeCarrierVehicle(id, index) {
     }
   }
 
+  async function handleFactoryCounter(load, value) {
+    const price = Number(value);
+    if (!Number.isFinite(price) || price <= 200 || price % 50 !== 0) {
+      setFactoryLoadsError("Fiyat 200 EUR üzerinde ve 50 EUR katı olmalıdır.");
+      return;
+    }
+    setFactoryLoadsLoading(true);
+    setFactoryLoadsError("");
+    const { error } = await supabase.rpc("factory_counter_freight_price", { p_freight_load_id: load.id, p_offered_price: price });
+    if (error) setFactoryLoadsError(error.message);
+    else setFactoryLoadsNotice("Karşı teklifiniz Lunaris yönetimine iletildi.");
+    const refreshed = await supabase.rpc("get_my_factory_freight_loads");
+    if (!refreshed.error) setFactoryLoads(Array.isArray(refreshed.data) ? refreshed.data : []);
+    setFactoryLoadsLoading(false);
+  }
+
+  async function handleFactoryAccept(load) {
+    if (!window.confirm("Lunaris teklifini kabul ediyor musunuz? Kabul sonrası fabrika fiyatı sabitlenir.")) return;
+    setFactoryLoadsLoading(true);
+    setFactoryLoadsError("");
+    const { error } = await supabase.rpc("factory_accept_freight_price", { p_freight_load_id: load.id });
+    if (error) setFactoryLoadsError(error.message);
+    else setFactoryLoadsNotice("Fiyat anlaşması tamamlandı. Yük Lunaris onayına gönderildi.");
+    const refreshed = await supabase.rpc("get_my_factory_freight_loads");
+    if (!refreshed.error) setFactoryLoads(Array.isArray(refreshed.data) ? refreshed.data : []);
+    setFactoryLoadsLoading(false);
+  }
+
+  async function handleFactoryLoadSubmit(event) {
+    event.preventDefault();
+    setFactoryLoadsError("");
+    setFactoryLoadsNotice("");
+    const f = factoryForm;
+    const price = Number(f.initial_factory_price);
+    if (!factoryContext?.factory_company_id) return setFactoryLoadsError("Fabrika hesabı bulunamadı.");
+    if (!f.pickup_address || !f.pickup_city || !f.pickup_country || !f.delivery_address || !f.delivery_city || !f.delivery_country) return setFactoryLoadsError("Alış ve teslim adreslerinin tüm alanlarını doldurun.");
+    if (!Number.isFinite(price) || price <= 200 || price % 50 !== 0) return setFactoryLoadsError("Fiyat 200 EUR üzerinde ve 50 EUR katı olmalıdır.");
+    setFactoryLoadsLoading(true);
+    const { data, error } = await supabase.rpc("factory_create_freight_load", {
+      p_factory_company_id: factoryContext.factory_company_id,
+      p_pickup_address: f.pickup_address,
+      p_pickup_city: f.pickup_city,
+      p_pickup_country: f.pickup_country,
+      p_delivery_address: f.delivery_address,
+      p_delivery_city: f.delivery_city,
+      p_delivery_country: f.delivery_country,
+      p_initial_factory_price: price,
+      p_cargo_type: f.cargo_type || null,
+      p_cargo_description: f.cargo_description || null,
+      p_tonnage: f.tonnage ? Number(f.tonnage) : null,
+      p_pickup_at: f.pickup_at ? new Date(f.pickup_at).toISOString() : null,
+      p_delivery_at: f.delivery_at ? new Date(f.delivery_at).toISOString() : null,
+      p_customs_location: f.customs_location || null
+    });
+    if (error) setFactoryLoadsError(error.message);
+    else {
+      setFactoryForm({ pickup_address: "", pickup_city: "", pickup_country: "", delivery_address: "", delivery_city: "", delivery_country: "", cargo_type: "", cargo_description: "", tonnage: "", pickup_at: "", delivery_at: "", customs_location: "", initial_factory_price: "" });
+      const refreshed = await supabase.rpc("get_my_factory_freight_loads");
+      if (!refreshed.error) setFactoryLoads(Array.isArray(refreshed.data) ? refreshed.data : []);
+      setFactoryLoadsNotice("Yük talebiniz oluşturuldu.");
+    }
+    setFactoryLoadsLoading(false);
+  }
+
   async function handleLogout() {
     const { error } = await supabase.auth.signOut();
     if (error) {
@@ -1442,6 +1807,9 @@ function removeCarrierVehicle(id, index) {
       return;
     }
     setCurrentUser(null);
+    setAppRole(null);
+    setFactoryContext(null);
+    setFactoryLoads([]);
     setLoginPassword("");
     setActivePage("Genel Bakış");
   }
@@ -1868,6 +2236,79 @@ const inputStyle = {
     );
   }
 
+  if (appRole === "factory") {
+    const fieldStyle = { width: "100%", padding: "11px", border: "1px solid #d7deea", borderRadius: "8px", boxSizing: "border-box", fontSize: "14px" };
+    const labelStyle = { display: "block", fontSize: "12px", fontWeight: 700, color: "#475569", marginBottom: "6px" };
+    const fields = [
+      ["pickup_address", "Alış açık adresi"], ["pickup_city", "Alış şehri"], ["pickup_country", "Alış ülkesi"],
+      ["delivery_address", "Teslim açık adresi"], ["delivery_city", "Teslim şehri"], ["delivery_country", "Teslim ülkesi"],
+      ["cargo_type", "Yük türü"], ["cargo_description", "Yük açıklaması"], ["tonnage", "Tonaj"],
+      ["pickup_at", "Yükleme tarihi"], ["delivery_at", "Teslim tarihi"], ["customs_location", "Gümrük konumu"],
+      ["initial_factory_price", "Fabrika anlaşma fiyatı (EUR)"]
+    ];
+    return (
+      <div style={{ minHeight: "100vh", background: "#f3f5f9", color: "#172033", fontFamily: "Arial, sans-serif" }}>
+        <header style={{ background: "#101b30", color: "white", padding: "22px 5%", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "15px", flexWrap: "wrap" }}>
+          <div><div style={{ fontSize: "22px", fontWeight: 900, letterSpacing: "1px" }}>LUNARIS GROUP</div><div style={{ color: "#aab6ca", fontSize: "12px", marginTop: "5px" }}>FABRİKA YÖNETİM PANELİ · {factoryContext?.company_name}</div></div>
+          <button onClick={handleLogout} style={{ padding: "10px 16px", border: 0, borderRadius: "8px", background: "#b42318", color: "white", cursor: "pointer" }}>Güvenli Çıkış</button>
+        </header>
+        <main style={{ maxWidth: "1150px", margin: "28px auto", padding: "0 18px" }}>
+          <h2 style={{ marginBottom: "6px" }}>Yeni Lunaris Freight yükü</h2>
+          <p style={{ color: "#64748b", marginTop: 0 }}>Yük bilgilerini ve üzerinde anlaştığınız fabrika fiyatını girin. Fiyat EUR olmalıdır.</p>
+          <form onSubmit={handleFactoryLoadSubmit} style={{ background: "white", padding: "22px", borderRadius: "14px", boxShadow: "0 2px 12px #15233a0c" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: "16px" }}>
+              {fields.map(([key, label]) => <label key={key} style={labelStyle}>{label}
+                <input required={["pickup_address","pickup_city","pickup_country","delivery_address","delivery_city","delivery_country","initial_factory_price"].includes(key)} type={["pickup_at","delivery_at"].includes(key) ? "datetime-local" : key === "tonnage" || key === "initial_factory_price" ? "number" : "text"} min={key === "tonnage" ? "0" : key === "initial_factory_price" ? "250" : undefined} step={key === "initial_factory_price" ? "50" : key === "tonnage" ? "0.01" : undefined} value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }} />
+              </label>)}
+            </div>
+            <p style={{ color: "#64748b", fontSize: "12px" }}>Fiyat 50 EUR katı olmalı ve 200 EUR üzerinde olmalıdır. Taşıyıcı fiyatı fabrika ekranında gösterilmez.</p>
+            <button disabled={factoryLoadsLoading} type="submit" style={{ padding: "12px 22px", border: 0, borderRadius: "8px", background: "#155eef", color: "white", fontWeight: 700, cursor: "pointer" }}>{factoryLoadsLoading ? "İşleniyor..." : "Yük Talebi Oluştur"}</button>
+            {factoryLoadsError && <p style={{ color: "#b42318" }}>{factoryLoadsError}</p>}
+            {factoryLoadsNotice && <p style={{ color: "#067647" }}>{factoryLoadsNotice}</p>}
+          </form>
+          <section style={{ marginTop: "30px" }}>
+            <h2>Yüklerim</h2>
+            {factoryLoadsLoading && <p>Yükler yükleniyor...</p>}
+            {!factoryLoadsLoading && factoryLoads.length === 0 && <p style={{ color: "#64748b" }}>Henüz oluşturulmuş yükünüz bulunmuyor.</p>}
+            <div style={{ display: "grid", gap: "12px" }}>
+              {factoryLoads.map(load => <article key={load.id} style={{ background: "white", padding: "18px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                  <strong>{load.load_number || "Lunaris Freight"}</strong>
+                  <span style={{ color: "#475569", fontSize: "13px" }}>{({ submitted: "Yeni talep", negotiating: "Fiyat görüşmesi", agreed: "Fiyat onaylandı", published: "Taşıyıcıya yayınlandı", assigned: "Taşıyıcı atandı", completed: "Tamamlandı" })[load.status] || load.status}</span>
+                </div>
+                <p style={{ marginBottom: "6px" }}>{load.pickup_city}, {load.pickup_country} → {load.delivery_city}, {load.delivery_country}</p>
+                <p style={{ margin: "8px 0" }}>Fabrika fiyatı: <strong>{load.agreed_factory_price ?? load.current_factory_price ?? load.initial_factory_price ?? "—"} EUR</strong></p>
+                {load.status === "published" && <p style={{ color: "#067647" }}>Yük Lunaris onayıyla taşıyıcılara listelenmiştir.</p>}
+                {load.status === "agreed" && <p style={{ color: "#067647" }}>Fiyat anlaşması tamamlandı. Lunaris yayın onayı bekleniyor.</p>}
+                {["submitted", "negotiating"].includes(load.status) && load.negotiation_turn === "factory" && (
+                  <div style={{ marginTop: "14px", padding: "14px", background: "#f8fafc", borderRadius: "9px", border: "1px solid #e2e8f0" }}>
+                    <strong style={{ display: "block", marginBottom: "9px" }}>Yeni fabrika karşı teklifiniz</strong>
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                      <button type="button" disabled={factoryLoadsLoading} onClick={() => setFreightOfferPrices(prev => ({ ...prev, [load.id]: String(Number(prev[load.id] ?? load.current_factory_price ?? load.initial_factory_price ?? 0) - 50) }))} style={{ padding: "10px 14px", border: "1px solid #cbd5e1", borderRadius: "7px", background: "white", cursor: "pointer" }}>−50 €</button>
+                      <input
+                        type="number"
+                        min="250"
+                        step="50"
+                        value={freightOfferPrices[load.id] ?? String(load.current_factory_price ?? load.initial_factory_price ?? "")}
+                        onChange={e => setFreightOfferPrices(prev => ({ ...prev, [load.id]: e.target.value }))}
+                        style={{ padding: "10px", border: "1px solid #cbd5e1", borderRadius: "7px", width: "150px" }}
+                      />
+                      <button type="button" disabled={factoryLoadsLoading} onClick={() => setFreightOfferPrices(prev => ({ ...prev, [load.id]: String(Number(prev[load.id] ?? load.current_factory_price ?? load.initial_factory_price ?? 0) + 50) }))} style={{ padding: "10px 14px", border: "1px solid #cbd5e1", borderRadius: "7px", background: "white", cursor: "pointer" }}>+50 €</button>
+                      <button type="button" disabled={factoryLoadsLoading || !Number.isFinite(Number(freightOfferPrices[load.id] ?? load.current_factory_price ?? load.initial_factory_price)) || Number(freightOfferPrices[load.id] ?? load.current_factory_price ?? load.initial_factory_price) <= 200 || Number(freightOfferPrices[load.id] ?? load.current_factory_price ?? load.initial_factory_price) % 50 !== 0} onClick={() => handleFactoryCounter(load, freightOfferPrices[load.id] ?? load.current_factory_price ?? load.initial_factory_price)} style={{ padding: "10px 16px", border: 0, borderRadius: "7px", background: "#155eef", color: "white", fontWeight: 700, cursor: "pointer" }}>Teklif Gönder</button>
+                    </div>
+                    <small style={{ display: "block", color: "#64748b", marginTop: "8px" }}>Fiyat 50 EUR katı ve 200 EUR üzerinde olmalıdır.</small>
+                    <button type="button" disabled={factoryLoadsLoading} onClick={() => handleFactoryAccept(load)} style={{ marginTop: "10px", padding: "10px 16px", border: 0, borderRadius: "8px", background: "#067647", color: "white", cursor: "pointer" }}>Lunaris Teklifini Kabul Et</button>
+                  </div>
+                )}
+                {["submitted", "negotiating"].includes(load.status) && load.negotiation_turn === "admin" && <p style={{ color: "#64748b" }}>Karşı teklifiniz Lunaris yönetiminin değerlendirmesinde.</p>}
+              </article>)}
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div style={{
       display: "flex",
@@ -1917,7 +2358,7 @@ const inputStyle = {
           EUROPE LOGISTIC SERVICE
         </div>
 
-        {menu.map(item => (
+        {menu.filter(item => appRole === "admin" ? true : appRole === "carrier" ? ["Genel Bakış", "Taşımalar", "Lunaris Freight", "Sürücüler", "Araçlar", "Araç Takip", "Boş Araç Bildirimleri", "Belgeler", "Ödemeler"].includes(item) : item !== "Fabrika Yönetimi").map(item => (
           <button
             key={item}
             onClick={() => {
@@ -2565,6 +3006,215 @@ const inputStyle = {
   </div>
 )}
           </>
+        ) : activePage === "Lunaris Freight" && appRole === "carrier" ? (
+          <div style={{ marginTop: "20px" }}>
+            {carrierFreightError && <p style={{ color: "#b42318", background: "#fee2e2", padding: "12px", borderRadius: "8px" }}>{carrierFreightError}</p>}
+            {carrierFreightNotice && <p style={{ color: "#166534", background: "#dcfce7", padding: "12px", borderRadius: "8px" }}>{carrierFreightNotice}</p>}
+            {carrierFreightLoading && carrierFreightLoads.length === 0 ? (
+              <p>Freight yükleri yükleniyor...</p>
+            ) : carrierFreightLoads.length === 0 ? (
+              <section style={{ background: "#fff", padding: "22px", borderRadius: "12px" }}>Şu anda uygun Lunaris Freight yükü bulunmuyor.</section>
+            ) : (
+              <div style={{ display: "grid", gap: "18px" }}>
+                {carrierFreightLoads.map(load => (
+                  <section key={load.freight_load_id} style={{ background: "#fff", border: "1px solid #dce3ed", borderRadius: "12px", padding: "20px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                      <h2 style={{ margin: 0, color: "#17365f" }}>{load.load_number}</h2>
+                      <strong>{load.freight_status === "published" ? "Yayında" : load.freight_status === "carrier_accepted" ? "Kabul edildi" : load.freight_status === "assigned" ? "Araç ve sürücü atandı" : "Tamamlandı"}</strong>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "12px", marginTop: "18px" }}>
+                      <div><strong>Alış:</strong><p>{load.pickup_address}, {load.pickup_city}, {load.pickup_country}</p></div>
+                      <div><strong>Teslimat:</strong><p>{load.delivery_address}, {load.delivery_city}, {load.delivery_country}</p></div>
+                      <div><strong>Yük:</strong><p>{load.cargo_type || "-"} · {load.tonnage ?? "-"} ton</p></div>
+                      <div><strong>Açıklama:</strong><p>{load.cargo_description || "-"}</p></div>
+                      <div><strong>Alış tarihi:</strong><p>{load.pickup_at ? new Date(load.pickup_at).toLocaleString("tr-TR") : "-"}</p></div>
+                      <div><strong>Teslim tarihi:</strong><p>{load.delivery_at ? new Date(load.delivery_at).toLocaleString("tr-TR") : "-"}</p></div>
+                    </div>
+                    <div style={{ background: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
+                      <div><small>Standart taşıyıcı navlunu</small><h2 style={{ margin: "5px 0" }}>{Number(load.carrier_offer_price).toFixed(2)} €</h2></div>
+                      {load.quickpay_enabled && <div style={{ marginTop: "10px" }}><small>QuickPay (%6,5 indirimli)</small><h3 style={{ margin: "5px 0", color: "#166534" }}>{Number(load.quickpay_price).toFixed(2)} €</h3><small>4 gün içinde ödeme</small></div>}
+                    </div>
+                    {load.freight_status === "published" && (
+                      <div style={{ marginTop: "16px" }}>
+                        <strong>Ödeme tercihi</strong>
+                        <div style={{ display: "flex", gap: "18px", flexWrap: "wrap", margin: "12px 0" }}>
+                          <label><input type="radio" name={"freight-payment-" + load.freight_load_id} checked={(carrierFreightPaymentOptions[load.freight_load_id] || "standard") === "standard"} onChange={() => setCarrierFreightPaymentOptions(prev => ({ ...prev, [load.freight_load_id]: "standard" }))} /> Standart ödeme</label>
+                          {load.quickpay_enabled && <label><input type="radio" name={"freight-payment-" + load.freight_load_id} checked={carrierFreightPaymentOptions[load.freight_load_id] === "quickpay"} onChange={() => setCarrierFreightPaymentOptions(prev => ({ ...prev, [load.freight_load_id]: "quickpay" }))} /> QuickPay</label>}
+                        </div>
+                        <button onClick={() => acceptCarrierFreight(load)} disabled={carrierFreightBusyId === load.freight_load_id} style={{ background: "#17365f", color: "#fff", border: 0, borderRadius: "8px", padding: "11px 18px", cursor: "pointer", fontWeight: 700 }}>
+                          {carrierFreightBusyId === load.freight_load_id ? "İşleniyor..." : "Yükü Kabul Et"}
+                        </button>
+                      </div>
+                    )}
+                    {load.freight_status !== "published" && <p style={{ color: "#166534", fontWeight: 700, marginBottom: 0 }}>Bu yük tarafınızdan kabul edildi. Araç ve sürücü atama sürecini mevcut Taşımalar bölümünden takip edin.</p>}
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : activePage === "Lunaris Freight" && appRole === "admin" ? (
+          <div style={{ marginTop: "20px" }}>
+            {freightError && (
+              <p style={{ color: "#b42318", background: "#fee2e2", padding: "12px", borderRadius: "8px" }}>
+                {freightError}
+              </p>
+            )}
+            {freightNotice && (
+              <p style={{ color: "#166534", background: "#dcfce7", padding: "12px", borderRadius: "8px" }}>
+                {freightNotice}
+              </p>
+            )}
+
+            {freightLoading ? (
+              <p>Freight yükleri yükleniyor...</p>
+            ) : freightLoads.length === 0 ? (
+              <section style={{ background: "#fff", padding: "22px", borderRadius: "12px" }}>
+                Henüz Lunaris Freight yükü bulunmuyor.
+              </section>
+            ) : (
+              <div style={{ display: "grid", gap: "18px" }}>
+                {freightLoads.map(load => (
+                  <section key={load.id} style={{
+                    background: "#fff",
+                    border: "1px solid #dce3ed",
+                    borderRadius: "12px",
+                    padding: "20px",
+                    boxShadow: "0 2px 8px rgba(15,23,42,0.04)"
+                  }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                      <div>
+                        <h2 style={{ margin: "0 0 6px", color: "#17365f" }}>{load.load_number}</h2>
+                        <strong>{load.factory_company_name}</strong>
+                      </div>
+                      <span style={{
+                        padding: "7px 12px",
+                        borderRadius: "20px",
+                        background: "#eaf1ff",
+                        color: "#2456a6",
+                        fontWeight: 700,
+                        height: "fit-content"
+                      }}>{load.status}</span>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "12px", marginTop: "18px" }}>
+                      <div><strong>Alış:</strong><p>{load.pickup_address}, {load.pickup_city}, {load.pickup_country}</p></div>
+                      <div><strong>Teslimat:</strong><p>{load.delivery_address}, {load.delivery_city}, {load.delivery_country}</p></div>
+                      <div><strong>Yük:</strong><p>{load.cargo_type || "-"} · {load.tonnage ?? "-"} ton</p></div>
+                      <div><strong>Açıklama:</strong><p>{load.cargo_description || "-"}</p></div>
+                      <div><strong>Alış tarihi:</strong><p>{load.pickup_at ? new Date(load.pickup_at).toLocaleString("tr-TR") : "-"}</p></div>
+                      <div><strong>Teslim tarihi:</strong><p>{load.delivery_at ? new Date(load.delivery_at).toLocaleString("tr-TR") : "-"}</p></div>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: "12px", background: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
+                      <div><small>Fabrikanın ilk fiyatı</small><h3>{load.initial_factory_price} €</h3></div>
+                      <div><small>Güncel fabrika fiyatı</small><h3>{load.current_factory_price} €</h3></div>
+                      <div><small>Anlaşılan fabrika fiyatı</small><h3>{load.agreed_factory_price ?? "Henüz anlaşılmadı"}{load.agreed_factory_price != null ? " €" : ""}</h3></div>
+                      <div><small>Taşıyıcıya sunulacak fiyat</small><h3 style={{ color: "#166534" }}>{load.carrier_offer_price ?? "Anlaşma bekleniyor"}{load.carrier_offer_price != null ? " €" : ""}</h3></div>
+                    </div>
+
+                    <div style={{ marginTop: "16px" }}>
+                      <strong>Fiyat pazarlığı geçmişi</strong>
+                      {(load.price_history || []).length === 0 ? (
+                        <p>Henüz teklif geçmişi yok.</p>
+                      ) : (
+                        <div style={{ overflowX: "auto" }}>
+                          <table style={{ width: "100%", borderCollapse: "collapse", marginTop: "8px" }}>
+                            <thead><tr style={{ background: "#f1f5f9" }}>
+                              <th style={{ padding: "9px", textAlign: "left" }}>Teklif sahibi</th>
+                              <th style={{ padding: "9px", textAlign: "left" }}>Fiyat</th>
+                              <th style={{ padding: "9px", textAlign: "left" }}>Tarih</th>
+                            </tr></thead>
+                            <tbody>
+                              {load.price_history.map(item => (
+                                <tr key={item.id}>
+                                  <td style={{ padding: "9px", borderBottom: "1px solid #e2e8f0" }}>{item.offered_by === "admin" ? "Lunaris" : "Fabrika"}</td>
+                                  <td style={{ padding: "9px", borderBottom: "1px solid #e2e8f0" }}>{item.offered_price} €</td>
+                                  <td style={{ padding: "9px", borderBottom: "1px solid #e2e8f0" }}>{new Date(item.created_at).toLocaleString("tr-TR")}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {["submitted", "negotiating"].includes(load.status) && (
+                      <div style={{ marginTop: "18px", paddingTop: "16px", borderTop: "1px solid #e2e8f0" }}>
+                        <label style={{ display: "block", fontWeight: 700, marginBottom: "7px" }}>Lunaris karşı teklifi (€50 artışlarla)</label>
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            onClick={() => setFreightOfferPrices(prev => ({ ...prev, [load.id]: String(Number(prev[load.id] || load.agreed_factory_price || 0) - 50) }))}
+                            style={{ ...buttonStyle, background: "#64748b" }}
+                          >−50 €</button>
+                          <input
+                            type="number"
+                            min="250"
+                            step="50"
+                            value={freightOfferPrices[load.id] ?? ""}
+                            onChange={e => setFreightOfferPrices(prev => ({ ...prev, [load.id]: e.target.value }))}
+                            placeholder="Örn. 2500"
+                            style={{ padding: "10px", border: "1px solid #cbd5e1", borderRadius: "7px", maxWidth: "180px" }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setFreightOfferPrices(prev => ({ ...prev, [load.id]: String(Number(prev[load.id] || load.agreed_factory_price || 0) + 50) }))}
+                            style={{ ...buttonStyle, background: "#64748b" }}
+                          >+50 €</button>
+                          {load.negotiation_turn === "admin" && (
+                            <>
+                              <button
+                                onClick={() => runFreightAdminAction("admin_offer_freight_price", load.id, freightOfferPrices[load.id])}
+                                disabled={!freightOfferPrices[load.id] || Number(freightOfferPrices[load.id]) <= 200 || Number(freightOfferPrices[load.id]) % 50 !== 0}
+                                style={buttonStyle}
+                              >Karşı Teklif Gönder</button>
+                              <button
+                                onClick={() => runFreightAdminAction("admin_accept_freight_price", load.id)}
+                                style={{ ...buttonStyle, background: "#15803d" }}
+                              >Fiyatı Kabul Et</button>
+                            </>
+                          )}
+                        </div>
+                        <small style={{ display: "block", color: "#64748b", marginTop: "7px" }}>
+                          Fabrika sırası bekleniyorsa yeni teklif gönderilemez. Anlaşma sağlandığında yayınlama butonu açılır.
+                        </small>
+                      </div>
+                    )}
+
+                    {load.status === "agreed" && (
+                      <div style={{ marginTop: "18px" }}>
+                        <p style={{ color: "#166534", fontWeight: 700 }}>Fiyat üzerinde anlaşma sağlandı. Taşıyıcı fiyatı fabrika fiyatından 200 € düşülerek hesaplandı.</p>
+                        {isEuropeToTurkeyFreight(load) && (
+                          <label style={{ display: "flex", alignItems: "center", gap: "9px", marginBottom: "12px", fontWeight: 700 }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(freightQuickPay[load.id])}
+                              onChange={e => setFreightQuickPay(prev => ({ ...prev, [load.id]: e.target.checked }))}
+                            />
+                            QuickPay (%6,5 indirim) – 4 gün içinde ödeme
+                          </label>
+                        )}
+                        <button
+                          onClick={() => runFreightAdminAction("admin_publish_freight_load", load.id, undefined, Boolean(freightQuickPay[load.id]))}
+                          style={{ ...buttonStyle, background: "#166534" }}
+                        >Yayınla</button>
+                      </div>
+                    )}
+
+                    {load.status === "published" && (
+                      <p style={{ color: "#166534", fontWeight: 700 }}>Yük taşıyıcı listesinde yayınlandı.</p>
+                    )}
+                    {load.status === "carrier_accepted" && (
+                      <p style={{ color: "#166534", fontWeight: 700 }}>Taşıyıcı kabul etti: {load.accepted_carrier_company_name || "-"}</p>
+                    )}
+                    {load.status === "assigned" && (
+                      <p style={{ color: "#166534", fontWeight: 700 }}>Taşıyıcı sürücü ve araç atamasını tamamladı.</p>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
         ) : activePage === "Araç Takip" ? (
           <div style={{ marginTop: "20px" }}>
             {trackingError && (
@@ -3450,6 +4100,50 @@ const inputStyle = {
             marginTop: "25px"
           }}>
             <h3>{activePage}</h3>
+            {activePage === "Fabrika Yönetimi" && appRole === "admin" && (
+              <div style={{ marginTop: "20px", maxWidth: "900px" }}>
+                <div style={{ background: "#f7f9fc", padding: "20px", borderRadius: "10px", marginBottom: "20px" }}>
+                  <h3>Yeni fabrika şirketi</h3>
+                  <form onSubmit={handleCreateFactoryCompany} style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                    <input value={newFactoryName} onChange={e => setNewFactoryName(e.target.value)} placeholder="Fabrika şirket adı" style={{ flex: "1", minWidth: "220px", padding: "12px", border: "1px solid #ccd4e0", borderRadius: "7px" }} />
+                    <button disabled={factoryAdminLoading} type="submit" style={{ padding: "12px 20px", border: 0, borderRadius: "7px", background: "#2456a6", color: "white", cursor: "pointer" }}>Fabrika oluştur</button>
+                  </form>
+                </div>
+                <div style={{ background: "#f7f9fc", padding: "20px", borderRadius: "10px", marginBottom: "20px" }}>
+                  <h3>Fabrika kullanıcısı bağla</h3>
+                  <form onSubmit={handleAddFactoryMember} style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                    <select value={selectedFactoryCompanyId} onChange={e => setSelectedFactoryCompanyId(e.target.value)} style={{ flex: "1", minWidth: "220px", padding: "12px", border: "1px solid #ccd4e0", borderRadius: "7px" }}>
+                      <option value="">Fabrika seçin</option>
+                      {factoryCompanies.map(company => <option key={company.id} value={company.id}>{company.company_name}</option>)}
+                    </select>
+                    <input type="email" value={factoryMemberEmail} onChange={e => setFactoryMemberEmail(e.target.value)} placeholder="Kullanıcının e-posta adresi" style={{ flex: "1", minWidth: "220px", padding: "12px", border: "1px solid #ccd4e0", borderRadius: "7px" }} />
+                    <button disabled={factoryAdminLoading} type="submit" style={{ padding: "12px 20px", border: 0, borderRadius: "7px", background: "#2456a6", color: "white", cursor: "pointer" }}>Kullanıcıyı bağla</button>
+                  </form>
+                  <p style={{ color: "#64748b", fontSize: "13px" }}>Bağlanacak kullanıcının Supabase hesabı önceden oluşturulmuş ve rolü factory olarak tanımlanmış olmalıdır.</p>
+                </div>
+                {factoryAdminError && <p style={{ color: "#dc2626" }}>{factoryAdminError}</p>}
+                {factoryAdminNotice && <p style={{ color: "#15803d" }}>{factoryAdminNotice}</p>}
+                <h3>Kayıtlı fabrikalar</h3>
+                {factoryAdminLoading ? <p>Fabrikalar yükleniyor...</p> : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                      <thead><tr><th style={td}>Fabrika</th><th style={td}>Durum</th><th style={td}>Aktif kullanıcı</th><th style={td}>Oluşturulma</th></tr></thead>
+                      <tbody>
+                        {factoryCompanies.map(company => (
+                          <tr key={company.id}>
+                            <td style={td}>{company.company_name}</td>
+                            <td style={td}>{company.active ? "Aktif" : "Pasif"}</td>
+                            <td style={td}>{company.member_count}</td>
+                            <td style={td}>{company.created_at ? new Date(company.created_at).toLocaleDateString("tr-TR") : "-"}</td>
+                          </tr>
+                        ))}
+                        {!factoryCompanies.length && <tr><td style={td} colSpan={4}>Henüz fabrika kaydı bulunmuyor.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
             {activePage === "Ayarlar" && (
               <div style={{ marginTop: "20px", maxWidth: "650px" }}>
                 <h2>Genel Sistem Ayarları</h2>
