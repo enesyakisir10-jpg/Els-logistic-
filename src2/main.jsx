@@ -229,6 +229,7 @@ function App() {
   const [factoryTracking, setFactoryTracking] = useState(null);
   const [factoryTrackingLoading, setFactoryTrackingLoading] = useState(false);
   const [factoryTrackingError, setFactoryTrackingError] = useState("");
+  const [factoryGpsVisible, setFactoryGpsVisible] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
   const [maintenanceLoading, setMaintenanceLoading] = useState(true);
@@ -1114,7 +1115,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
 
 
   useEffect(() => {
-    if (!currentUser || activePage !== "Araç Takip") return;
+    if (!currentUser || (activePage !== "Araç Takip" && appRole !== "factory")) return;
 
     let alive = true;
     let refreshing = false;
@@ -1280,7 +1281,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       alive = false;
       window.clearInterval(timer);
     };
-  }, [currentUser, activePage]);
+  }, [currentUser, activePage, appRole]);
 
   async function openTrackingEvidence(item) {
     setSelectedEvidence(item);
@@ -1803,31 +1804,38 @@ function removeCarrierVehicle(id, index) {
     event.preventDefault();
     setFactoryTrackingError("");
     setFactoryTracking(null);
+    setFactoryGpsVisible(false);
 
-    const loadNumber = factoryLoadNumber.trim().toUpperCase();
-
-    if (!/^LUN-[0-9]+$/.test(loadNumber)) {
-      setFactoryTrackingError("Lütfen geçerli bir LUN yük numarası girin.");
+    const query = factoryLoadNumber.trim().toLocaleLowerCase("tr-TR");
+    if (!query) {
+      setFactoryTrackingError("Lütfen bir yük numarası girin.");
       return;
     }
 
     setFactoryTrackingLoading(true);
-
     try {
-      const { data, error } = await supabase.functions.invoke(
-        "factory-load-tracking",
-        { body: { load_number: loadNumber } }
+      const load = trackingData.loads.find(item =>
+        String(item.load_number || "").trim().toLocaleLowerCase("tr-TR") === query
       );
 
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-      if (!data?.load) throw new Error("Takip bilgisi alınamadı.");
+      if (!load) {
+        throw new Error("Bu yük numarasıyla eşleşen kayıt bulunamadı.");
+      }
 
-      setFactoryTracking(data);
+      const vehicle = trackingData.vehicles.find(item => item.id === load.vehicle_id) || null;
+      const location = vehicle
+        ? trackingData.locations.find(item => item.vehicle_id === vehicle.id) || null
+        : null;
+
+      setFactoryTracking({
+        load,
+        vehicle,
+        driver: load.driver_name ? { full_name: load.driver_name } : null,
+        gps: load.status === "in_transit" && vehicle?.gps_sharing_enabled ? location : null,
+        documents: (load.evidence || []).filter(item => item.review_status === "approved")
+      });
     } catch (error) {
-      setFactoryTrackingError(
-        error?.message || "Takip bilgileri alınamadı. Tekrar deneyin."
-      );
+      setFactoryTrackingError(error?.message || "Yük sorgulanamadı.");
     } finally {
       setFactoryTrackingLoading(false);
     }
@@ -2372,19 +2380,33 @@ const inputStyle = {
                   {factoryTrackingError}
                 </p>
               )}
-              <button
-                type="submit"
-                disabled={factoryTrackingLoading}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  background: "#a98232",
-                  color: "#ffffff",
-                  opacity: factoryTrackingLoading ? 0.6 : 1
-                }}
-              >
-                {factoryTrackingLoading ? "Yük aranıyor..." : "Yükü Sorgula"}
-              </button>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+                <button
+                  type="submit"
+                  disabled={factoryTrackingLoading}
+                  style={{
+                    ...buttonStyle,
+                    flex: "1 1 180px",
+                    background: "#a98232",
+                    color: "#ffffff",
+                    opacity: factoryTrackingLoading ? 0.6 : 1
+                  }}
+                >
+                  {factoryTrackingLoading ? "Yük aranıyor..." : "Yükü Sorgula"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFactoryLoadNumber("");
+                    setFactoryTracking(null);
+                    setFactoryTrackingError("");
+                    setFactoryGpsVisible(false);
+                  }}
+                  style={{ ...buttonStyle, flex: "1 1 120px", background: "#475569" }}
+                >
+                  Temizle
+                </button>
+              </div>
             </form>
 
             {factoryTracking && (
@@ -2448,6 +2470,18 @@ const inputStyle = {
                       <div style={{ color: "#64748b" }}>Tonaj</div>
                       <strong>{factoryTracking.load.tonnage != null ? `${factoryTracking.load.tonnage} ton` : "Bilgi yok"}</strong>
                     </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Yükleme tarihi</div>
+                      <strong>{factoryTracking.load.pickup_at ? new Date(factoryTracking.load.pickup_at).toLocaleString("tr-TR") : "Kayıt yok"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Teslim tarihi</div>
+                      <strong>{factoryTracking.load.delivery_at ? new Date(factoryTracking.load.delivery_at).toLocaleString("tr-TR") : "Henüz teslim edilmedi / kayıt yok"}</strong>
+                    </div>
+                    <div>
+                      <div style={{ color: "#64748b" }}>Kayıt tarihi</div>
+                      <strong>{factoryTracking.load.created_at ? new Date(factoryTracking.load.created_at).toLocaleString("tr-TR") : "Kayıt yok"}</strong>
+                    </div>
                   </div>
                 </div>
 
@@ -2474,51 +2508,89 @@ const inputStyle = {
                   </div>
                 </div>
 
-                {factoryGps ? (
-                  <div style={{ marginBottom: "20px" }}>
-                    <h3 style={{ fontSize: "16px" }}>Araç GPS Konumu</h3>
-                    <VehicleTrackingMap locations={factoryMapLocations} />
-                    <p style={{ color: "#64748b", fontSize: "12px" }}>
-                      Son GPS sinyali: {factoryGps.recorded_at
-                        ? new Date(factoryGps.recorded_at).toLocaleString("tr-TR")
-                        : "Zaman bilgisi yok"}
-                    </p>
-                  </div>
-                ) : (
+                {factoryTracking.load.status === "in_transit" && (
                   <div style={{
-                    padding: "13px",
-                    background: "#fff8e8",
-                    color: "#805d19",
+                    marginBottom: "18px",
+                    padding: "12px",
                     borderRadius: "8px",
-                    fontSize: "13px",
-                    marginBottom: "18px"
+                    background: "#102b25",
+                    border: "1px solid #166534"
                   }}>
-                    Şu anda görüntülenebilir GPS konumu bulunmuyor. Sürücünün konum paylaşımı kapalı olabilir veya henüz konum kaydı oluşmamış olabilir.
+                    {factoryTracking.vehicle?.gps_sharing_enabled ? (
+                      <>
+                        <p style={{ margin: "0 0 9px", color: "#bbf7d0", fontSize: "13px" }}>
+                          {factoryGps
+                            ? `Son GPS sinyali: ${factoryGps.recorded_at ? new Date(factoryGps.recorded_at).toLocaleString("tr-TR") : "Zaman bilgisi yok"}`
+                            : "GPS paylaşım izni açık ancak henüz konum sinyali alınamadı."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!factoryGps) {
+                              setFactoryTrackingError("Bu araç için henüz görüntülenebilir GPS konumu bulunmuyor.");
+                              return;
+                            }
+                            setFactoryTrackingError("");
+                            setFactoryGpsVisible(value => !value);
+                          }}
+                          style={{ ...buttonStyle, background: "#15803d" }}
+                        >
+                          {factoryGpsVisible ? "Konumu Gizle" : "Güncel Konumu Göster"}
+                        </button>
+                        {factoryGpsVisible && factoryGps && (
+                          <div style={{ marginTop: "14px" }}>
+                            <VehicleTrackingMap locations={factoryMapLocations} />
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <p style={{ margin: 0, color: "#fde68a", fontSize: "13px" }}>
+                        Bu sürücü için GPS paylaşım izni kapalı veya sürücü aktif değil. Konum gösterilemiyor.
+                      </p>
+                    )}
                   </div>
                 )}
 
                 <div>
-                  <h3 style={{ fontSize: "16px" }}>Onaylanmış Taşıma Belgeleri</h3>
+                  <h3 style={{ fontSize: "16px" }}>
+                    YÜK EVRAKLARI ({factoryTracking.documents?.length || 0})
+                  </h3>
                   {factoryTracking.documents?.length ? (
                     <div style={{ display: "grid", gap: "9px" }}>
                       {factoryTracking.documents.map(document => (
-                        <a
-                          key={document.id}
-                          href={document.signed_url}
-                          target="_blank"
-                          rel="noreferrer"
+                        <div key={document.id} style={{
+                          borderTop: "1px solid #e2e8f0",
+                          padding: "10px 0"
+                        }}>
+                          <div style={{ fontSize: "13px", color: "#334155" }}>
+                            {document.stage || "Aşama belirtilmemiş"} ·
+                            {document.evidence_type || "Evrak"} ·
+                            {document.review_status || "İnceleme durumu yok"}
+                          </div>
+                          <div style={{ fontSize: "12px", color: "#64748b", overflowWrap: "anywhere" }}>
+                            {document.uploaded_at
+                              ? new Date(document.uploaded_at).toLocaleString("tr-TR")
+                              : "Yükleme tarihi yok"}
+                          </div>
+                          <button
+                          type="button"
+                          onClick={() => openTrackingEvidence(document)}
                           style={{
                             display: "block",
+                            width: "100%",
+                            textAlign: "left",
                             padding: "12px",
                             border: "1px solid #e2e8f0",
                             borderRadius: "8px",
                             color: "#2456a6",
-                            textDecoration: "none",
+                            background: "#ffffff",
+                            cursor: "pointer",
                             fontSize: "13px"
                           }}
                         >
-                          {evidenceLabels[document.evidence_type] || "Taşıma belgesi"} – Belgeyi görüntüle
-                        </a>
+                            {evidenceLabels[document.evidence_type] || "Taşıma belgesi"} – Evrakı Aç
+                          </button>
+                        </div>
                       ))}
                     </div>
                   ) : (
@@ -2537,7 +2609,7 @@ const inputStyle = {
 
   if (appRole === "factory") {
     const fieldStyle = { width: "100%", padding: "11px", border: "1px solid #d7deea", borderRadius: "8px", boxSizing: "border-box", fontSize: "14px" };
-    const labelStyle = { display: "block", fontSize: "12px", fontWeight: 700, color: "#475569", marginBottom: "6px" };
+    const labelStyle = { display: "block", fontSize: "12px", fontWeight: 700, color: "#e2e8f0", marginBottom: "6px" };
     const fields = [
       ["pickup_address", "Alış açık adresi"], ["pickup_city", "Alış şehri"], ["pickup_country", "Alış ülkesi"],
       ["delivery_address", "Teslim açık adresi"], ["delivery_city", "Teslim şehri"], ["delivery_country", "Teslim ülkesi"],
@@ -2556,7 +2628,16 @@ const inputStyle = {
       ["initial_factory_price", "Fabrika anlaşma fiyatı (EUR)"]
     ];
     return (
-      <div style={{ minHeight: "100vh", background: "#f3f5f9", color: "#172033", fontFamily: "Arial, sans-serif" }}>
+      <div style={{
+        minHeight: "100vh",
+        backgroundColor: "#101b30",
+        backgroundImage: "linear-gradient(rgba(8, 18, 32, 0.58), rgba(8, 18, 32, 0.58)), url('/lunaris-truck-banner.png')",
+        backgroundPosition: "center center",
+        backgroundSize: "cover",
+        backgroundAttachment: "fixed",
+        color: "#172033",
+        fontFamily: "Arial, sans-serif"
+      }}>
         <header style={{ background: "#101b30", color: "white", padding: "22px 5%", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "15px", flexWrap: "wrap" }}>
           <div><img src="/lunaris-logo-transparent.png" alt="Lunaris Group" style={{ display: "block", width: "210px", maxWidth: "48vw", height: "auto", objectFit: "contain" }} /><div style={{ color: "#d8c18a", fontSize: "12px", marginTop: "5px", letterSpacing: "1px" }}>FABRİKA YÖNETİM PANELİ · {factoryContext?.company_name}</div></div>
           <button onClick={handleLogout} style={{ padding: "10px 16px", border: 0, borderRadius: "8px", background: "#b42318", color: "white", cursor: "pointer" }}>Güvenli Çıkış</button>
@@ -2564,7 +2645,7 @@ const inputStyle = {
         <main style={{ maxWidth: "1150px", margin: "28px auto", padding: "0 18px" }}>
           <h2 style={{ marginBottom: "6px" }}>Yeni Lunaris Freight yükü</h2>
           <p style={{ color: "#64748b", marginTop: 0 }}>Yük bilgilerini ve üzerinde anlaştığınız fabrika fiyatını girin. Fiyat EUR olmalıdır.</p>
-          <form onSubmit={handleFactoryLoadSubmit} style={{ background: "white", padding: "22px", borderRadius: "14px", boxShadow: "0 2px 12px #15233a0c" }}>
+          <form onSubmit={handleFactoryLoadSubmit} style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: "22px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.18)", boxShadow: "0 8px 28px rgba(0,0,0,0.22)" }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: "16px" }}>
               {fields.map(([key, label]) => <label key={key} style={labelStyle}>{label}
                 {key === "factory_payment_due_at" ? (
@@ -2587,7 +2668,7 @@ const inputStyle = {
             {factoryLoadsLoading && <p>Yükler yükleniyor...</p>}
             {!factoryLoadsLoading && factoryLoads.length === 0 && <p style={{ color: "#64748b" }}>Henüz oluşturulmuş yükünüz bulunmuyor.</p>}
             <div style={{ display: "grid", gap: "12px" }}>
-              {factoryLoads.map(load => <article key={load.id} style={{ background: "white", padding: "18px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
+              {factoryLoads.map(load => <article key={load.id} style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: "18px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.18)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
                   <strong>{load.load_number || "Lunaris Freight"}</strong>
                   <span style={{ color: "#475569", fontSize: "13px" }}>{({ submitted: "Yeni talep", negotiating: "Fiyat görüşmesi", agreed: "Fiyat onaylandı", published: "Taşıyıcıya yayınlandı", assigned: "Taşıyıcı atandı", completed: "Tamamlandı" })[load.status] || load.status}</span>
@@ -2700,7 +2781,13 @@ const inputStyle = {
     <div style={{
       display: "flex",
       minHeight: "100vh",
-      background: "#f3f5f9",
+      backgroundColor: "#101b30",
+      backgroundImage: appRole === "carrier"
+        ? "linear-gradient(rgba(8, 18, 32, 0.58), rgba(8, 18, 32, 0.58)), url('/lunaris-truck-banner.png')"
+        : undefined,
+      backgroundPosition: appRole === "carrier" ? "center center" : undefined,
+      backgroundSize: appRole === "carrier" ? "cover" : undefined,
+      backgroundAttachment: appRole === "carrier" ? "fixed" : undefined,
       color: "#172033",
       fontFamily: "Arial, sans-serif"
     }}>
@@ -3400,13 +3487,13 @@ const inputStyle = {
             {carrierFreightLoading && carrierFreightLoads.length === 0 ? (
               <p>Freight yükleri yükleniyor...</p>
             ) : carrierFreightLoads.length === 0 ? (
-              <section style={{ background: "#fff", padding: "22px", borderRadius: "12px" }}>Şu anda uygun Lunaris Freight yükü bulunmuyor.</section>
+              <section style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: "22px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.18)" }}>Şu anda uygun Lunaris Freight yükü bulunmuyor.</section>
             ) : (
               <div style={{ display: "grid", gap: "18px" }}>
                 {carrierFreightLoads.map(load => (
-                  <section key={load.freight_load_id} style={{ background: "#fff", border: "1px solid #dce3ed", borderRadius: "12px", padding: "20px" }}>
+                  <section key={load.freight_load_id} style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "12px", padding: "20px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
-                      <h2 style={{ margin: 0, color: "#17365f" }}>{load.load_number}</h2>
+                      <h2 style={{ margin: 0, color: "#f8fafc" }}>{load.load_number}</h2>
                       <strong>{load.freight_status === "published" ? "Yayında" : load.freight_status === "carrier_accepted" ? "Kabul edildi" : load.freight_status === "assigned" ? "Araç ve sürücü atandı" : "Tamamlandı"}</strong>
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: "12px", marginTop: "18px" }}>
@@ -3417,9 +3504,9 @@ const inputStyle = {
                       <div><strong>Alış tarihi:</strong><p>{load.pickup_at ? new Date(load.pickup_at).toLocaleString("tr-TR") : "-"}</p></div>
                       <div><strong>Teslim tarihi:</strong><p>{load.delivery_at ? new Date(load.delivery_at).toLocaleString("tr-TR") : "-"}</p></div>
                     </div>
-                    <div style={{ background: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
+                    <div style={{ background: "rgba(255,255,255,0.10)", color: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
                       <div><small>Standart taşıyıcı navlunu</small><h2 style={{ margin: "5px 0" }}>{Number(load.carrier_offer_price).toFixed(2)} €</h2></div>
-                      {load.quickpay_enabled && <div style={{ marginTop: "10px" }}><small>QuickPay (%6,5 indirimli)</small><h3 style={{ margin: "5px 0", color: "#166534" }}>{Number(load.quickpay_price).toFixed(2)} €</h3><small>4 gün içinde ödeme</small></div>}
+                      {load.quickpay_enabled && <div style={{ marginTop: "10px" }}><small>QuickPay (%6,5 indirimli)</small><h3 style={{ margin: "5px 0", color: "#86efac" }}>{Number(load.quickpay_price).toFixed(2)} €</h3><small>4 gün içinde ödeme</small></div>}
                     </div>
                     {load.freight_status === "published" && (
                       <div style={{ marginTop: "16px" }}>
@@ -3455,7 +3542,7 @@ const inputStyle = {
             {freightLoading ? (
               <p>Freight yükleri yükleniyor...</p>
             ) : freightLoads.length === 0 ? (
-              <section style={{ background: "#fff", padding: "22px", borderRadius: "12px" }}>
+              <section style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: "22px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.18)" }}>
                 Henüz Lunaris Freight yükü bulunmuyor.
               </section>
             ) : (
@@ -3470,7 +3557,7 @@ const inputStyle = {
                   }}>
                     <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
                       <div>
-                        <h2 style={{ margin: "0 0 6px", color: "#17365f" }}>{load.load_number}</h2>
+                        <h2 style={{ margin: "0 0 6px", color: "#f8fafc" }}>{load.load_number}</h2>
                         <strong>{load.factory_company_name}</strong>
                       </div>
                       <span style={{
@@ -3492,7 +3579,7 @@ const inputStyle = {
                       <div><strong>Teslim tarihi:</strong><p>{load.delivery_at ? new Date(load.delivery_at).toLocaleString("tr-TR") : "-"}</p></div>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: "12px", background: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: "12px", background: "rgba(255,255,255,0.10)", color: "#f8fafc", padding: "14px", borderRadius: "9px", marginTop: "12px" }}>
                       <div><small>Fabrikanın ilk fiyatı</small><h3>{load.initial_factory_price} €</h3></div>
                       <div><small>Güncel fabrika fiyatı</small><h3>{load.current_factory_price} €</h3></div>
                       <div><small>Anlaşılan fabrika fiyatı</small><h3>{load.agreed_factory_price ?? "Henüz anlaşılmadı"}{load.agreed_factory_price != null ? " €" : ""}</h3></div>
