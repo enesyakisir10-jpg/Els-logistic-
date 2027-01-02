@@ -1936,7 +1936,7 @@ function removeCarrierVehicle(id, index) {
       p_pickup_at: f.pickup_at ? new Date(f.pickup_at).toISOString() : null,
       p_delivery_at: f.delivery_at ? new Date(f.delivery_at).toISOString() : null,
       p_customs_location: f.customs_location || null,
-      p_factory_payment_due_at: f.factory_payment_due_at || null,
+      p_factory_payment_due_days: f.factory_payment_due_at ? Number(f.factory_payment_due_at) : null,
       p_pickup_customs_location: f.pickup_customs_location || null,
       p_delivery_customs_location: f.delivery_customs_location || null,
       p_vehicle_type: f.vehicle_type || null,
@@ -2567,7 +2567,14 @@ const inputStyle = {
           <form onSubmit={handleFactoryLoadSubmit} style={{ background: "white", padding: "22px", borderRadius: "14px", boxShadow: "0 2px 12px #15233a0c" }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: "16px" }}>
               {fields.map(([key, label]) => <label key={key} style={labelStyle}>{label}
-                <input required={["pickup_address","pickup_city","pickup_country","delivery_address","delivery_city","delivery_country","initial_factory_price"].includes(key)} type={["pickup_at","delivery_at"].includes(key) ? "datetime-local" : key === "factory_payment_due_at" ? "date" : ["tonnage","initial_factory_price","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "number" : "text"} min={["tonnage","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "0" : key === "initial_factory_price" ? "250" : undefined} step={key === "initial_factory_price" ? "50" : ["tonnage","required_capacity_tons"].includes(key) ? "0.01" : undefined} value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }} />
+                {key === "factory_payment_due_at" ? (
+                  <select value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }}>
+                    <option value="">Vade süresi seçin</option>
+                    {[1, 7, 10, 15, 30].map(days => <option key={days} value={days}>{days} gün (teslimat/CMR onayından itibaren)</option>)}
+                  </select>
+                ) : (
+                  <input required={["pickup_address","pickup_city","pickup_country","delivery_address","delivery_city","delivery_country","initial_factory_price"].includes(key)} type={["pickup_at","delivery_at"].includes(key) ? "datetime-local" : ["tonnage","initial_factory_price","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "number" : "text"} min={["tonnage","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "0" : key === "initial_factory_price" ? "250" : undefined} step={key === "initial_factory_price" ? "50" : ["tonnage","required_capacity_tons"].includes(key) ? "0.01" : undefined} value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }} />
+                )}
               </label>)}
             </div>
             <p style={{ color: "#64748b", fontSize: "12px" }}>Fiyat 50 EUR katı olmalı ve 200 EUR üzerinde olmalıdır. Taşıyıcı fiyatı fabrika ekranında gösterilmez.</p>
@@ -2604,7 +2611,7 @@ const inputStyle = {
                     {load.required_pallet_capacity != null && <p style={{ margin: "6px 0" }}>Palet kapasitesi: {load.required_pallet_capacity}</p>}
                   </div>
                 )}
-                {load.load_status === "in_transit" && load.linked_load_id && (
+                {load.linked_load_id && (
                   <div style={{ marginTop: "12px", padding: "14px", background: "#fffaf0", border: "1px solid #ead7ad", borderRadius: "9px" }}>
                     <strong>Taşıma sırasında adres güncelleme</strong>
                     <p style={{ color: "#64748b", fontSize: "12px" }}>Güncellediğiniz adresler atanan sürücü paneline iletilir.</p>
