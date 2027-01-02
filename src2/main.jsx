@@ -193,6 +193,7 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [appRole, setAppRole] = useState(null);
   const [factoryContext, setFactoryContext] = useState(null);
+  const [carrierContext, setCarrierContext] = useState(null);
   const [factoryLoads, setFactoryLoads] = useState([]);
   const [factoryLoadsLoading, setFactoryLoadsLoading] = useState(false);
   const [factoryLoadsError, setFactoryLoadsError] = useState("");
@@ -229,6 +230,7 @@ function App() {
   const [factoryTracking, setFactoryTracking] = useState(null);
   const [factoryTrackingLoading, setFactoryTrackingLoading] = useState(false);
   const [factoryTrackingError, setFactoryTrackingError] = useState("");
+  const [expandedFactoryLoadId, setExpandedFactoryLoadId] = useState(null);
   const [factoryGpsVisible, setFactoryGpsVisible] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState("");
@@ -251,7 +253,7 @@ function App() {
 
       const { data: profile, error } = await supabase
         .from("profiles")
-        .select("id, role, active")
+        .select("id, role, active, company_id")
         .eq("id", session.user.id)
         .maybeSingle();
 
@@ -267,6 +269,38 @@ function App() {
           setAuthLoading(false);
         }
         return;
+      }
+
+      let nextCarrierContext = null;
+
+      if (profile.role === "carrier") {
+        if (!profile.company_id) {
+          await supabase.auth.signOut();
+          setCarrierContext(null);
+          setLoginError("Taşıyıcı hesabına bağlı şirket bulunamadı.");
+          setAuthLoading(false);
+          return;
+        }
+
+        const { data: carrierCompany, error: carrierCompanyError } = await supabase
+          .from("carrier_companies")
+          .select("id, carrier_level, company_name")
+          .eq("id", profile.company_id)
+          .maybeSingle();
+
+        if (carrierCompanyError || !carrierCompany) {
+          await supabase.auth.signOut();
+          setCarrierContext(null);
+          setLoginError("Taşıyıcı şirket bilgileri alınamadı.");
+          setAuthLoading(false);
+          return;
+        }
+
+        nextCarrierContext = {
+          companyId: carrierCompany.id,
+          companyName: carrierCompany.company_name,
+          carrierLevel: Number(carrierCompany.carrier_level)
+        };
       }
 
       if (profile.role === "admin" || profile.role === "staff" || profile.role === "driver" || profile.role === "carrier") {
@@ -300,6 +334,7 @@ function App() {
         return;
       }
 
+      setCarrierContext(nextCarrierContext);
       setCurrentUser(session.user);
       setAuthLoading(false);
     }
@@ -588,6 +623,14 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     }
   }
 
+  const [carrierOfferBusyId, setCarrierOfferBusyId] = useState(null);
+  const [carrierOfferNotice, setCarrierOfferNotice] = useState("");
+  const [carrierOfferError, setCarrierOfferError] = useState("");
+  const [carrierAssignmentLoad, setCarrierAssignmentLoad] = useState(null);
+  const [carrierAssignmentDriverId, setCarrierAssignmentDriverId] = useState("");
+  const [carrierAssignmentVehicleId, setCarrierAssignmentVehicleId] = useState("");
+  const [carrierAssignmentBusy, setCarrierAssignmentBusy] = useState(false);
+
   const [approvedCompanies, setApprovedCompanies] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [companiesLoading, setCompaniesLoading] = useState(false);
@@ -670,6 +713,71 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     async function loadTransportData() {
       setLoadsLoading(true);
       setLoadsError("");
+
+      // Taşıyıcı: yalnızca kendi firmasına ait yetkili RPC sonuçları.
+      // Genel admin tablolarına toplu erişim yapılmaz.
+      if (appRole === "carrier") {
+        try {
+          const [offersResult, historyResult] = await Promise.all([
+            supabase.rpc("get_carrier_load_offers_v2"),
+            supabase.rpc("get_my_carrier_completed_loads_v2")
+          ]);
+
+          if (!alive) return;
+
+          if (offersResult.error || historyResult.error) {
+            const error = offersResult.error || historyResult.error;
+            setLoadsError("Taşıyıcı yükleri yüklenemedi: " + error.message);
+            setLoads([]);
+          } else {
+            const offers = (offersResult.data || []).map(item => ({
+              ...item,
+              id: item.load_id,
+              cargoType: item.cargo_type || "",
+              details: item.cargo_description || "",
+              pickup: item.pickup_address || "",
+              destination: item.delivery_address || "",
+              customs: item.customs_location || "",
+              price: item.agreed_price ?? "",
+              carrier_offer_status: item.offer_status,
+              company_name: "Kendi taşıma firmanız",
+              driver_name: "Atama bilgisi yüklenecek",
+              vehicle_plate: "Atama bilgisi yüklenecek",
+              status: item.offer_status === "accepted" ? "accepted" : "created",
+              createdAt: item.created_at
+                ? new Date(item.created_at).toLocaleString("tr-TR")
+                : ""
+            }));
+
+            const history = (historyResult.data || []).map(item => ({
+              ...item,
+              id: item.id || item.load_id,
+              cargoType: item.cargo_type || "",
+              details: item.cargo_description || "",
+              pickup: item.pickup_address || "",
+              destination: item.delivery_address || "",
+              customs: item.customs_location || "",
+              price: item.agreed_price ?? "",
+              carrier_offer_status: "accepted",
+              company_name: "Kendi taşıma firmanız",
+              createdAt: item.created_at
+                ? new Date(item.created_at).toLocaleString("tr-TR")
+                : ""
+            }));
+
+            setLoads([...offers, ...history]);
+            setApprovedCompanies([]);
+          }
+        } catch (error) {
+          if (alive) {
+            setLoadsError("Taşıyıcı yükleri yüklenemedi: " + error.message);
+            setLoads([]);
+          }
+        } finally {
+          if (alive) setLoadsLoading(false);
+        }
+        return;
+      }
 
       const [
         loadsResult,
@@ -755,7 +863,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     return () => {
       alive = false;
     };
-  }, [currentUser, activePage]);
+  }, [currentUser, activePage, appRole, carrierContext]);
 
   useEffect(() => {
     if (!currentUser || appRole !== "factory") return;
@@ -970,6 +1078,49 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       setResourcesLoading(true);
       setResourcesError("");
 
+      if (appRole === "carrier") {
+        try {
+          const [
+            { data, error },
+            { data: companyVehicles, error: vehicleError }
+          ] = await Promise.all([
+            supabase.rpc("get_my_company_drivers"),
+            supabase.from("vehicles")
+              .select("id, plate_number, trailer_plate, brand, model, capacity_tons, length_mm, width_mm, height_mm, pallet_capacity, active, assigned_driver_id")
+              .eq("company_id", carrierContext.companyId)
+              .eq("active", true)
+              .order("created_at", { ascending: false })
+          ]);
+          if (!alive) return;
+          if (error) throw error;
+          if (vehicleError) throw vehicleError;
+
+          const companyDrivers = (Array.isArray(data) ? data : []).map((driver, index) => ({
+            ...driver,
+            id: driver.profile_id || `carrier-driver-${index}`,
+            company_name: carrierContext?.companyName || "Kendi taşıma firmanız",
+            plate_number: driver.plate_number || "Araç atanmamış",
+            gps_sharing_enabled: Boolean(driver.gps_sharing_enabled)
+          }));
+
+          setDrivers(companyDrivers);
+          setVehicles(Array.isArray(companyVehicles) ? companyVehicles : []);
+          setDocuments([]);
+          setOverviewEvidence([]);
+          setOverviewLoads([]);
+          setPayments([]);
+          setResourcesError("");
+        } catch (error) {
+          if (alive) {
+            setResourcesError("Sürücü verileri yüklenemedi: " + error.message);
+            setDrivers([]);
+          }
+        } finally {
+          if (alive) setResourcesLoading(false);
+        }
+        return;
+      }
+
       const [
         driverResult,
         vehicleResult,
@@ -1111,7 +1262,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     return () => {
       alive = false;
     };
-  }, [currentUser, activePage]);
+  }, [currentUser, activePage, appRole, carrierContext]);
 
 
   useEffect(() => {
@@ -1654,6 +1805,103 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   localStorage.setItem("els_loads", JSON.stringify(updatedLoads));
 }
 
+async function respondCarrierOffer(load, accept) {
+  setCarrierOfferError("");
+  setCarrierOfferNotice("");
+
+  let paymentOption = null;
+  let rejectionReason = null;
+
+  if (accept) {
+    if (load.quickpay_enabled) {
+      const choice = window.prompt(
+        "Ödeme tercihinizi seçin:\n1 = Standart vade\n2 = QuickPay" +
+        (load.quickpay_price != null
+          ? "\\nQuickPay tutarı: " + load.quickpay_price + " " + (load.currency || "EUR")
+          : ""),
+        "1"
+      );
+
+      if (choice === null) return;
+      if (!["1", "2"].includes(choice.trim())) {
+        setCarrierOfferError("Geçersiz ödeme tercihi.");
+        return;
+      }
+      paymentOption = choice.trim() === "2" ? "quickpay" : "standard";
+    } else {
+      paymentOption = "standard";
+    }
+  } else {
+    rejectionReason = window.prompt("Lütfen teklif ret nedenini yazın:");
+    if (rejectionReason === null) return;
+    if (rejectionReason.trim().length < 3) {
+      setCarrierOfferError("Ret nedeni en az 3 karakter olmalıdır.");
+      return;
+    }
+  }
+
+  setCarrierOfferBusyId(load.id);
+
+  try {
+    const { error } = await supabase.rpc("respond_to_carrier_offer", {
+      p_load_id: load.id,
+      p_accept: accept,
+      p_rejection_reason: rejectionReason,
+      p_payment_option: paymentOption
+    });
+
+    if (error) throw error;
+
+    const [offersResult, historyResult] = await Promise.all([
+      supabase.rpc("get_carrier_load_offers_v2"),
+      supabase.rpc("get_my_carrier_completed_loads_v2")
+    ]);
+
+    if (offersResult.error) throw offersResult.error;
+    if (historyResult.error) throw historyResult.error;
+
+    const offers = (offersResult.data || []).map(item => ({
+      ...item,
+      id: item.load_id,
+      cargoType: item.cargo_type || "",
+      details: item.cargo_description || "",
+      pickup: item.pickup_address || "",
+      destination: item.delivery_address || "",
+      customs: item.customs_location || "",
+      price: item.agreed_price ?? "",
+      carrier_offer_status: item.offer_status,
+      company_name: "Kendi taşıma firmanız",
+      driver_name: "Sürücü ataması bekleniyor",
+      vehicle_plate: "Araç ataması bekleniyor",
+      status: item.offer_status === "accepted" ? "accepted" : "created",
+      createdAt: item.created_at ? new Date(item.created_at).toLocaleString("tr-TR") : ""
+    }));
+
+    const history = (historyResult.data || []).map(item => ({
+      ...item,
+      id: item.load_id,
+      cargoType: item.cargo_type || "",
+      details: item.cargo_description || "",
+      pickup: item.pickup_address || "",
+      destination: item.delivery_address || "",
+      customs: item.customs_location || "",
+      price: item.agreed_price ?? "",
+      carrier_offer_status: "accepted",
+      company_name: "Kendi taşıma firmanız",
+      createdAt: item.created_at ? new Date(item.created_at).toLocaleString("tr-TR") : ""
+    }));
+
+    setLoads([...offers, ...history]);
+    setCarrierOfferNotice(accept
+      ? "Teklif kabul edildi. Sürücü ve araç ataması sonraki aşamada yapılacak."
+      : "Teklif reddedildi.");
+  } catch (error) {
+    setCarrierOfferError(error.message || "Teklif yanıtlanamadı.");
+  } finally {
+    setCarrierOfferBusyId(null);
+  }
+}
+
 function viewLoad(load) {
   setViewingLoad(load);
 }
@@ -1765,13 +2013,36 @@ function removeCarrierVehicle(id, index) {
 
       const { data: profile, error: profileError } = await supabase
         .from("profiles")
-        .select("id, role, active")
+        .select("id, role, active, company_id")
         .eq("id", data.user.id)
         .maybeSingle();
 
       if (profileError || !profile || profile.active !== true) {
         await supabase.auth.signOut();
         throw new Error("Bu hesap için yönetici erişimi bulunmuyor.");
+      }
+
+      let nextCarrierContext = null;
+
+      if (profile.role === "carrier") {
+        if (!profile.company_id) {
+          throw new Error("Taşıyıcı hesabına bağlı şirket bulunamadı.");
+        }
+
+        const { data: carrierCompany, error: carrierCompanyError } = await supabase
+          .from("carrier_companies")
+          .select("id, carrier_level")
+          .eq("id", profile.company_id)
+          .maybeSingle();
+
+        if (carrierCompanyError || !carrierCompany) {
+          throw new Error("Taşıyıcı şirket bilgileri alınamadı.");
+        }
+
+        nextCarrierContext = {
+          companyId: carrierCompany.id,
+          carrierLevel: Number(carrierCompany.carrier_level)
+        };
       }
 
       if (["admin", "staff", "driver", "carrier"].includes(profile.role)) {
@@ -1791,6 +2062,7 @@ function removeCarrierVehicle(id, index) {
         throw new Error("Geçersiz hesap rolü.");
       }
 
+      setCarrierContext(nextCarrierContext);
       setCurrentUser(data.user);
       setLoginPassword("");
     } catch (error) {
@@ -2638,7 +2910,7 @@ const inputStyle = {
         color: "#172033",
         fontFamily: "Arial, sans-serif"
       }}>
-        <header style={{ background: "#101b30", color: "white", padding: "22px 5%", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "15px", flexWrap: "wrap" }}>
+        <header style={{ background: "rgba(8, 24, 48, 0.72)", backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)", borderBottom: "1px solid rgba(218,177,91,0.35)", color: "white", padding: "22px 5%", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "15px", flexWrap: "wrap" }}>
           <div><img src="/lunaris-logo-transparent.png" alt="Lunaris Group" style={{ display: "block", width: "210px", maxWidth: "48vw", height: "auto", objectFit: "contain" }} /><div style={{ color: "#d8c18a", fontSize: "12px", marginTop: "5px", letterSpacing: "1px" }}>FABRİKA YÖNETİM PANELİ · {factoryContext?.company_name}</div></div>
           <button onClick={handleLogout} style={{ padding: "10px 16px", border: 0, borderRadius: "8px", background: "#b42318", color: "white", cursor: "pointer" }}>Güvenli Çıkış</button>
         </header>
@@ -2663,17 +2935,89 @@ const inputStyle = {
             {factoryLoadsError && <p style={{ color: "#b42318" }}>{factoryLoadsError}</p>}
             {factoryLoadsNotice && <p style={{ color: "#067647" }}>{factoryLoadsNotice}</p>}
           </form>
+          <section style={{ marginTop: "28px", background: "rgba(8, 24, 48, 0.86)", color: "#f8fafc", padding: "20px", borderRadius: "14px", border: "1px solid rgba(218,177,91,0.55)", boxShadow: "0 8px 28px rgba(0,0,0,0.22)" }}>
+            <h2 style={{ marginTop: 0, color: "#f3d58d" }}>LUN No ile Yük Takibi</h2>
+            <p style={{ color: "#d1d9e6", fontSize: "13px" }}>Yükünüzün durumunu, araç bilgilerini, GPS konumunu ve onaylanmış taşıma evraklarını sorgulayın.</p>
+            <form onSubmit={handleFactoryTrack}>
+              <label style={{ ...labelStyle, color: "#f1e7d0" }}>
+                LUN Yük Numarası
+                <input
+                  type="text"
+                  required
+                  placeholder="Örnek: LUN-1766000000000"
+                  value={factoryLoadNumber}
+                  onChange={event => setFactoryLoadNumber(event.target.value.toUpperCase())}
+                  style={{ ...fieldStyle, marginTop: "6px", background: "#ffffff", color: "#172033" }}
+                />
+              </label>
+              {factoryTrackingError && <p style={{ color: "#fecaca", background: "rgba(127,29,29,0.35)", padding: "10px", borderRadius: "7px", fontSize: "13px" }}>{factoryTrackingError}</p>}
+              <div style={{ display: "flex", gap: "9px", flexWrap: "wrap" }}>
+                <button type="submit" disabled={factoryTrackingLoading} style={{ padding: "11px 18px", border: 0, borderRadius: "8px", background: "#a98232", color: "white", fontWeight: 700, cursor: "pointer", opacity: factoryTrackingLoading ? 0.6 : 1 }}>
+                  {factoryTrackingLoading ? "Yük aranıyor..." : "Yükü Sorgula"}
+                </button>
+                <button type="button" onClick={() => { setFactoryLoadNumber(""); setFactoryTracking(null); setFactoryTrackingError(""); setFactoryGpsVisible(false); }} style={{ padding: "11px 18px", border: 0, borderRadius: "8px", background: "#475569", color: "white", cursor: "pointer" }}>Temizle</button>
+              </div>
+            </form>
+            {factoryTracking && (
+              <div style={{ marginTop: "18px", padding: "16px", background: "#f8fafc", color: "#172033", borderRadius: "10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                  <strong>{factoryTracking.load.load_number}</strong>
+                  <strong style={{ color: "#8a6418" }}>{factoryStatusLabels[factoryTracking.load.status] || factoryTracking.load.status}</strong>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: "12px", marginTop: "14px", fontSize: "13px" }}>
+                  <div><span style={{ color: "#64748b" }}>Araç plakası</span><br /><strong>{factoryTracking.vehicle?.plate_number || "Henüz atanmadı"}</strong></div>
+                  <div><span style={{ color: "#64748b" }}>Dorse plakası</span><br /><strong>{factoryTracking.vehicle?.trailer_plate || "Bilgi yok"}</strong></div>
+                  <div><span style={{ color: "#64748b" }}>Sürücü</span><br /><strong>{factoryTracking.driver?.full_name || "Henüz atanmadı"}</strong></div>
+                  <div><span style={{ color: "#64748b" }}>Tonaj</span><br /><strong>{factoryTracking.load.tonnage != null ? `${factoryTracking.load.tonnage} ton` : "Bilgi yok"}</strong></div>
+                  <div><span style={{ color: "#64748b" }}>Yükleme adresi</span><br /><strong>{factoryTracking.load.pickup_address || "Bilgi yok"}</strong></div>
+                  <div><span style={{ color: "#64748b" }}>Teslimat adresi</span><br /><strong>{factoryTracking.load.delivery_address || "Bilgi yok"}</strong></div>
+                </div>
+                {factoryTracking.load.status === "in_transit" && (
+                  <div style={{ marginTop: "15px", padding: "12px", background: "#ecfdf3", borderRadius: "8px" }}>
+                    {factoryTracking.vehicle?.gps_sharing_enabled ? (
+                      <>
+                        <p style={{ marginTop: 0, fontSize: "13px", color: "#166534" }}>{factoryTracking.gps?.recorded_at ? `Son GPS sinyali: ${new Date(factoryTracking.gps.recorded_at).toLocaleString("tr-TR")}` : "GPS izni açık; henüz konum sinyali alınamadı."}</p>
+                        <button type="button" onClick={() => { if (!factoryTracking.gps) { setFactoryTrackingError("Bu araç için henüz görüntülenebilir GPS konumu bulunmuyor."); return; } setFactoryTrackingError(""); setFactoryGpsVisible(value => !value); }} style={{ padding: "9px 13px", border: 0, borderRadius: "7px", background: "#15803d", color: "white", cursor: "pointer" }}>{factoryGpsVisible ? "Konumu Gizle" : "Güncel Konumu Göster"}</button>
+                        {factoryGpsVisible && factoryTracking.gps && <div style={{ marginTop: "12px" }}><VehicleTrackingMap locations={factoryMapLocations} /></div>}
+                      </>
+                    ) : <p style={{ margin: 0, color: "#92400e", fontSize: "13px" }}>GPS paylaşım izni kapalı veya sürücü aktif değil.</p>}
+                  </div>
+                )}
+                <h3 style={{ fontSize: "15px", marginBottom: "8px" }}>Onaylanmış yük evrakları ({factoryTracking.documents?.length || 0})</h3>
+                {factoryTracking.documents?.length ? factoryTracking.documents.map(document => (
+                  <div key={document.id} style={{ padding: "10px 0", borderTop: "1px solid #e2e8f0" }}>
+                    <div style={{ fontSize: "13px", color: "#334155" }}>{document.stage || "Aşama"} · {evidenceLabels[document.evidence_type] || "Taşıma belgesi"}</div>
+                    <div style={{ fontSize: "12px", color: "#64748b" }}>{document.uploaded_at ? new Date(document.uploaded_at).toLocaleString("tr-TR") : "Tarih yok"}</div>
+                    <button type="button" onClick={() => openTrackingEvidence(document)} style={{ marginTop: "6px", padding: "9px 12px", border: "1px solid #cbd5e1", borderRadius: "7px", background: "white", color: "#2456a6", cursor: "pointer" }}>Evrakı Aç</button>
+                  </div>
+                )) : <p style={{ fontSize: "13px", color: "#64748b" }}>Henüz görüntülenebilir, onaylanmış evrak bulunmuyor.</p>}
+              </div>
+            )}
+          </section>
           <section style={{ marginTop: "30px" }}>
             <h2>Yüklerim</h2>
             {factoryLoadsLoading && <p>Yükler yükleniyor...</p>}
             {!factoryLoadsLoading && factoryLoads.length === 0 && <p style={{ color: "#64748b" }}>Henüz oluşturulmuş yükünüz bulunmuyor.</p>}
             <div style={{ display: "grid", gap: "12px" }}>
-              {factoryLoads.map(load => <article key={load.id} style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: "18px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.18)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
-                  <strong>{load.load_number || "Lunaris Freight"}</strong>
-                  <span style={{ color: "#475569", fontSize: "13px" }}>{({ submitted: "Yeni talep", negotiating: "Fiyat görüşmesi", agreed: "Fiyat onaylandı", published: "Taşıyıcıya yayınlandı", assigned: "Taşıyıcı atandı", completed: "Tamamlandı" })[load.status] || load.status}</span>
-                </div>
-                <p style={{ marginBottom: "6px" }}>{load.pickup_city}, {load.pickup_country} → {load.delivery_city}, {load.delivery_country}</p>
+              {factoryLoads.map(load => <article key={load.id} style={{ background: "rgba(8, 24, 48, 0.84)", color: "#f8fafc", padding: 0, borderRadius: "12px", border: "1px solid rgba(255,255,255,0.18)", overflow: "hidden" }}>
+                <button
+                  type="button"
+                  aria-expanded={expandedFactoryLoadId === load.id}
+                  onClick={() => setExpandedFactoryLoadId(current => current === load.id ? null : load.id)}
+                  style={{ display: "block", width: "100%", padding: "17px 18px", border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                    <strong>{load.load_number || "Lunaris Freight"}</strong>
+                    <span style={{ color: "#e4bd68", fontSize: "13px", fontWeight: 700 }}>{({ submitted: "Yeni talep", negotiating: "Fiyat görüşmesi", agreed: "Fiyat onaylandı", published: "Taşıyıcıya yayınlandı", assigned: "Taşıyıcı atandı", completed: "Tamamlandı" })[load.status] || load.status}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "9px" }}>
+                    <span style={{ fontSize: "13px", color: "#e2e8f0" }}>{load.pickup_city}, {load.pickup_country} → {load.delivery_city}, {load.delivery_country}</span>
+                    <span style={{ color: "#e4bd68", fontSize: "12px", whiteSpace: "nowrap" }}>{expandedFactoryLoadId === load.id ? "Detayları Kapat ▲" : "Detayları Aç ▼"}</span>
+                  </div>
+                </button>
+                {expandedFactoryLoadId === load.id && (
+                  <div style={{ padding: "0 18px 18px", borderTop: "1px solid rgba(255,255,255,0.14)" }}>
+                  <div style={{ paddingTop: "14px" }}>
                 <p style={{ margin: "8px 0" }}>Fabrika fiyatı: <strong>{load.agreed_factory_price ?? load.current_factory_price ?? load.initial_factory_price ?? "—"} EUR</strong></p>
                 {load.factory_payment_due_at && <p style={{ margin: "6px 0", color: "#475569" }}>Fabrika ödeme vadesi: <strong>{load.factory_payment_due_at}</strong></p>}
                 {(load.pickup_customs_location || load.delivery_customs_location) && (
@@ -2769,6 +3113,9 @@ const inputStyle = {
                   </div>
                 )}
                 {["submitted", "negotiating"].includes(load.status) && load.negotiation_turn === "admin" && <p style={{ color: "#64748b" }}>Karşı teklifiniz Lunaris yönetiminin değerlendirmesinde.</p>}
+                  </div>
+                  </div>
+                )}
               </article>)}
             </div>
           </section>
@@ -2915,15 +3262,17 @@ const inputStyle = {
                 </p>
               </div>
 
-              <button
-                onClick={() => setShowForm(!showForm)}
-                style={buttonStyle}
-              >
-                + Yeni Taşıma Oluştur
-              </button>
+              {appRole !== "carrier" && (
+                <button
+                  onClick={() => setShowForm(!showForm)}
+                  style={buttonStyle}
+                >
+                  + Yeni Taşıma Oluştur
+                </button>
+              )}
             </div>
 
-            {showForm && (
+            {appRole !== "carrier" && showForm && (
               <form
                 onSubmit={saveLoad}
                 style={{
@@ -3178,6 +3527,17 @@ const inputStyle = {
               </form>
             )}
 
+            {appRole === "carrier" && carrierOfferError && (
+              <p style={{ color: "#b42318", background: "#fee2e2", padding: "12px", borderRadius: "8px" }}>
+                {carrierOfferError}
+              </p>
+            )}
+            {appRole === "carrier" && carrierOfferNotice && (
+              <p style={{ color: "#166534", background: "#dcfce7", padding: "12px", borderRadius: "8px" }}>
+                {carrierOfferNotice}
+              </p>
+            )}
+
             <section style={{
               background: "white",
               padding: "20px",
@@ -3319,23 +3679,25 @@ const inputStyle = {
                                     <div style={{ fontWeight: 600, marginBottom: "7px" }}>
                                       {statusLabels[load.status] || load.status || "Belirtilmedi"}
                                     </div>
-                                    <select
-                                      value={load.status || "Yeni oluşturuldu"}
-                                      onChange={event => updateLoadStatus(load.id, event.target.value)}
-                                      style={{
-                                        width: "100%",
-                                        maxWidth: "150px",
-                                        padding: "6px",
-                                        border: "1px solid #d8deea",
-                                        borderRadius: "6px",
-                                        background: "white",
-                                        fontSize: "11px"
-                                      }}
-                                    >
-                                      {loadStatuses.map(status => (
-                                        <option key={status} value={status}>{status}</option>
-                                      ))}
-                                    </select>
+                                    {appRole !== "carrier" && (
+                                      <select
+                                        value={load.status || "Yeni oluşturuldu"}
+                                        onChange={event => updateLoadStatus(load.id, event.target.value)}
+                                        style={{
+                                          width: "100%",
+                                          maxWidth: "150px",
+                                          padding: "6px",
+                                          border: "1px solid #d8deea",
+                                          borderRadius: "6px",
+                                          background: "white",
+                                          fontSize: "11px"
+                                        }}
+                                      >
+                                        {loadStatuses.map(status => (
+                                          <option key={status} value={status}>{status}</option>
+                                        ))}
+                                      </select>
+                                    )}
                                   </td>
 
                                   <td style={{
@@ -3352,12 +3714,36 @@ const inputStyle = {
                                       <button onClick={() => viewLoad(load)} style={{ ...buttonStyle, padding: "7px 9px", fontSize: "11px" }}>
                                         Görüntüle
                                       </button>
-                                      <button onClick={() => startEdit(load)} style={{ ...buttonStyle, background: "#d18a18", padding: "7px 9px", fontSize: "11px" }}>
-                                        Düzenle
-                                      </button>
-                                      <button onClick={() => deleteLoad(load.id)} style={{ ...buttonStyle, background: "#c0392b", padding: "7px 9px", fontSize: "11px" }}>
-                                        Sil
-                                      </button>
+
+                                      {appRole === "carrier" && load.carrier_offer_status === "pending" && (
+                                        <>
+                                          <button
+                                            disabled={carrierOfferBusyId === load.id}
+                                            onClick={() => respondCarrierOffer(load, true)}
+                                            style={{ ...buttonStyle, background: "#16834b", padding: "7px 9px", fontSize: "11px", opacity: carrierOfferBusyId === load.id ? 0.6 : 1 }}
+                                          >
+                                            {carrierOfferBusyId === load.id ? "İşleniyor..." : "Teklifi Kabul Et"}
+                                          </button>
+                                          <button
+                                            disabled={carrierOfferBusyId === load.id}
+                                            onClick={() => respondCarrierOffer(load, false)}
+                                            style={{ ...buttonStyle, background: "#c0392b", padding: "7px 9px", fontSize: "11px" }}
+                                          >
+                                            Teklifi Reddet
+                                          </button>
+                                        </>
+                                      )}
+
+                                      {appRole !== "carrier" && (
+                                        <>
+                                          <button onClick={() => startEdit(load)} style={{ ...buttonStyle, background: "#d18a18", padding: "7px 9px", fontSize: "11px" }}>
+                                            Düzenle
+                                          </button>
+                                          <button onClick={() => deleteLoad(load.id)} style={{ ...buttonStyle, background: "#c0392b", padding: "7px 9px", fontSize: "11px" }}>
+                                            Sil
+                                          </button>
+                                        </>
+                                      )}
                                     </div>
                                   </td>
                                 </tr>
@@ -3447,27 +3833,26 @@ const inputStyle = {
       <p><strong style={{ color: "#f59e0b" }}>Varış gümrüğü:</strong> {viewingLoad.customs}</p>
       <p><strong style={{ color: "#f59e0b" }}>Navlun:</strong> {viewingLoad.price} €</p>
       <p><strong style={{ color: "#f59e0b" }}>Yük detayları:</strong> {viewingLoad.details || "Belirtilmedi"}</p>
-      <p>
-  <strong>Durum:</strong>
-  <select
-    value={viewingLoad.status || "Yeni kayıt"}
-    onChange={(event) =>
-      updateLoadStatus(viewingLoad.id, event.target.value)
-    }
-    style={{
-      marginLeft: "10px",
-      padding: "6px",
-      border: "1px solid #d8deea",
-      borderRadius: "6px"
-    }}
-  >
-    {loadStatuses.map(status => (
-      <option key={status} value={status}>
-        {status}
-      </option>
-    ))}
-  </select>
-</p>
+      <p><strong>Durum:</strong> {viewingLoad.status || "Belirtilmedi"}</p>
+      {appRole !== "carrier" && (
+        <p>
+          <strong>Durumu güncelle:</strong>
+          <select
+            value={viewingLoad.status || "Yeni kayıt"}
+            onChange={(event) => updateLoadStatus(viewingLoad.id, event.target.value)}
+            style={{
+              marginLeft: "10px",
+              padding: "6px",
+              border: "1px solid #d8deea",
+              borderRadius: "6px"
+            }}
+          >
+            {loadStatuses.map(status => (
+              <option key={status} value={status}>{status}</option>
+            ))}
+          </select>
+        </p>
+      )}
       <p><strong style={{ color: "#f59e0b" }}>Oluşturulma:</strong> {viewingLoad.createdAt}</p>
 
       <button
