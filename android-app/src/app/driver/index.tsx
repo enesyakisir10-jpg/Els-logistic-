@@ -226,6 +226,30 @@ export default function DriverScreen() {
 
   useEffect(() => {
     let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    const subscribeToAddressUpdates = async () => {
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (!active || authError || !user) return;
+
+      channel = supabase
+        .channel(`driver:${user.id}`, { config: { private: true } })
+        .on('broadcast', { event: 'load_addresses_updated' }, () => {
+          if (active) void fetchLoads();
+        })
+        .subscribe();
+    };
+
+    void subscribeToAddressUpdates();
+
+    return () => {
+      active = false;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [fetchLoads]);
+
+  useEffect(() => {
+    let active = true;
 
     const handleNotification = (response: Notifications.NotificationResponse) => {
       const data = response.notification.request.content.data as {

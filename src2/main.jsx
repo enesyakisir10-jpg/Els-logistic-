@@ -197,12 +197,18 @@ function App() {
   const [factoryLoadsLoading, setFactoryLoadsLoading] = useState(false);
   const [factoryLoadsError, setFactoryLoadsError] = useState("");
   const [factoryLoadsNotice, setFactoryLoadsNotice] = useState("");
+  const [factoryAddressEdits, setFactoryAddressEdits] = useState({});
+  const [factoryAddressHistory, setFactoryAddressHistory] = useState({});
   const [factoryForm, setFactoryForm] = useState({
     pickup_address: "", pickup_city: "", pickup_country: "",
     delivery_address: "", delivery_city: "", delivery_country: "",
     cargo_type: "", cargo_description: "", tonnage: "",
     pickup_at: "", delivery_at: "", customs_location: "",
-    initial_factory_price: ""
+    factory_payment_due_at: "", pickup_customs_location: "",
+    delivery_customs_location: "", vehicle_type: "",
+    required_capacity_tons: "", required_length_mm: "",
+    required_width_mm: "", required_height_mm: "",
+    required_pallet_capacity: "", initial_factory_price: ""
   });
 
   const [authLoading, setAuthLoading] = useState(true);
@@ -1855,6 +1861,56 @@ function removeCarrierVehicle(id, index) {
     setFactoryLoadsLoading(false);
   }
 
+  async function handleFactoryAddressUpdate(load) {
+    const values = factoryAddressEdits[load.id] || {};
+    setFactoryLoadsError("");
+    setFactoryLoadsNotice("");
+    setFactoryLoadsLoading(true);
+
+    const { error } = await supabase.rpc("factory_update_freight_addresses", {
+      p_freight_load_id: load.id,
+      p_pickup_customs_location: values.pickup_customs_location ?? load.pickup_customs_location ?? null,
+      p_delivery_customs_location: values.delivery_customs_location ?? load.delivery_customs_location ?? null,
+      p_delivery_address: values.delivery_address ?? load.delivery_address ?? null
+    });
+
+    if (error) {
+      setFactoryLoadsError(error.message);
+    } else {
+      setFactoryLoadsNotice("Adresler güncellendi. Sürücü paneline iletildi.");
+      setFactoryAddressEdits(prev => {
+        const next = { ...prev };
+        delete next[load.id];
+        return next;
+      });
+      const refreshed = await supabase.rpc("get_my_factory_freight_loads");
+      if (!refreshed.error) setFactoryLoads(Array.isArray(refreshed.data) ? refreshed.data : []);
+    }
+
+    setFactoryLoadsLoading(false);
+  }
+
+  async function handleFactoryAddressHistory(load) {
+    setFactoryAddressHistory(prev => ({
+      ...prev,
+      [load.id]: { ...(prev[load.id] || {}), loading: true, error: "" }
+    }));
+
+    const { data, error } = await supabase.rpc("factory_get_freight_address_history", {
+      p_freight_load_id: load.id
+    });
+
+    setFactoryAddressHistory(prev => ({
+      ...prev,
+      [load.id]: {
+        loading: false,
+        error: error?.message || "",
+        items: error ? (prev[load.id]?.items || []) : (Array.isArray(data) ? data : []),
+        open: true
+      }
+    }));
+  }
+
   async function handleFactoryLoadSubmit(event) {
     event.preventDefault();
     setFactoryLoadsError("");
@@ -1879,11 +1935,30 @@ function removeCarrierVehicle(id, index) {
       p_tonnage: f.tonnage ? Number(f.tonnage) : null,
       p_pickup_at: f.pickup_at ? new Date(f.pickup_at).toISOString() : null,
       p_delivery_at: f.delivery_at ? new Date(f.delivery_at).toISOString() : null,
-      p_customs_location: f.customs_location || null
+      p_customs_location: f.customs_location || null,
+      p_factory_payment_due_at: f.factory_payment_due_at || null,
+      p_pickup_customs_location: f.pickup_customs_location || null,
+      p_delivery_customs_location: f.delivery_customs_location || null,
+      p_vehicle_type: f.vehicle_type || null,
+      p_required_capacity_tons: f.required_capacity_tons ? Number(f.required_capacity_tons) : null,
+      p_required_length_mm: f.required_length_mm ? Number(f.required_length_mm) : null,
+      p_required_width_mm: f.required_width_mm ? Number(f.required_width_mm) : null,
+      p_required_height_mm: f.required_height_mm ? Number(f.required_height_mm) : null,
+      p_required_pallet_capacity: f.required_pallet_capacity ? Number(f.required_pallet_capacity) : null
     });
     if (error) setFactoryLoadsError(error.message);
     else {
-      setFactoryForm({ pickup_address: "", pickup_city: "", pickup_country: "", delivery_address: "", delivery_city: "", delivery_country: "", cargo_type: "", cargo_description: "", tonnage: "", pickup_at: "", delivery_at: "", customs_location: "", initial_factory_price: "" });
+      setFactoryForm({
+        pickup_address: "", pickup_city: "", pickup_country: "",
+        delivery_address: "", delivery_city: "", delivery_country: "",
+        cargo_type: "", cargo_description: "", tonnage: "",
+        pickup_at: "", delivery_at: "", customs_location: "",
+        factory_payment_due_at: "", pickup_customs_location: "",
+        delivery_customs_location: "", vehicle_type: "",
+        required_capacity_tons: "", required_length_mm: "",
+        required_width_mm: "", required_height_mm: "",
+        required_pallet_capacity: "", initial_factory_price: ""
+      });
       const refreshed = await supabase.rpc("get_my_factory_freight_loads");
       if (!refreshed.error) setFactoryLoads(Array.isArray(refreshed.data) ? refreshed.data : []);
       setFactoryLoadsNotice("Yük talebiniz oluşturuldu.");
@@ -2467,13 +2542,23 @@ const inputStyle = {
       ["pickup_address", "Alış açık adresi"], ["pickup_city", "Alış şehri"], ["pickup_country", "Alış ülkesi"],
       ["delivery_address", "Teslim açık adresi"], ["delivery_city", "Teslim şehri"], ["delivery_country", "Teslim ülkesi"],
       ["cargo_type", "Yük türü"], ["cargo_description", "Yük açıklaması"], ["tonnage", "Tonaj"],
-      ["pickup_at", "Yükleme tarihi"], ["delivery_at", "Teslim tarihi"], ["customs_location", "Gümrük konumu"],
+      ["pickup_at", "Yükleme tarihi"], ["delivery_at", "Teslim tarihi"],
+      ["factory_payment_due_at", "Fabrika ödeme vadesi"],
+      ["customs_location", "Genel gümrük konumu"],
+      ["pickup_customs_location", "Alış gümrük adresi (opsiyonel)"],
+      ["delivery_customs_location", "Varış gümrük adresi (opsiyonel)"],
+      ["vehicle_type", "Gerekli araç tipi (opsiyonel)"],
+      ["required_capacity_tons", "Minimum taşıma kapasitesi (ton)"],
+      ["required_length_mm", "Gerekli uzunluk (mm)"],
+      ["required_width_mm", "Gerekli genişlik (mm)"],
+      ["required_height_mm", "Gerekli yükseklik (mm)"],
+      ["required_pallet_capacity", "Gerekli palet kapasitesi"],
       ["initial_factory_price", "Fabrika anlaşma fiyatı (EUR)"]
     ];
     return (
       <div style={{ minHeight: "100vh", background: "#f3f5f9", color: "#172033", fontFamily: "Arial, sans-serif" }}>
         <header style={{ background: "#101b30", color: "white", padding: "22px 5%", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "15px", flexWrap: "wrap" }}>
-          <div><div style={{ fontSize: "22px", fontWeight: 900, letterSpacing: "1px" }}>LUNARIS GROUP</div><div style={{ color: "#aab6ca", fontSize: "12px", marginTop: "5px" }}>FABRİKA YÖNETİM PANELİ · {factoryContext?.company_name}</div></div>
+          <div><img src="/lunaris-logo-transparent.png" alt="Lunaris Group" style={{ display: "block", width: "210px", maxWidth: "48vw", height: "auto", objectFit: "contain" }} /><div style={{ color: "#d8c18a", fontSize: "12px", marginTop: "5px", letterSpacing: "1px" }}>FABRİKA YÖNETİM PANELİ · {factoryContext?.company_name}</div></div>
           <button onClick={handleLogout} style={{ padding: "10px 16px", border: 0, borderRadius: "8px", background: "#b42318", color: "white", cursor: "pointer" }}>Güvenli Çıkış</button>
         </header>
         <main style={{ maxWidth: "1150px", margin: "28px auto", padding: "0 18px" }}>
@@ -2482,7 +2567,7 @@ const inputStyle = {
           <form onSubmit={handleFactoryLoadSubmit} style={{ background: "white", padding: "22px", borderRadius: "14px", boxShadow: "0 2px 12px #15233a0c" }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: "16px" }}>
               {fields.map(([key, label]) => <label key={key} style={labelStyle}>{label}
-                <input required={["pickup_address","pickup_city","pickup_country","delivery_address","delivery_city","delivery_country","initial_factory_price"].includes(key)} type={["pickup_at","delivery_at"].includes(key) ? "datetime-local" : key === "tonnage" || key === "initial_factory_price" ? "number" : "text"} min={key === "tonnage" ? "0" : key === "initial_factory_price" ? "250" : undefined} step={key === "initial_factory_price" ? "50" : key === "tonnage" ? "0.01" : undefined} value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }} />
+                <input required={["pickup_address","pickup_city","pickup_country","delivery_address","delivery_city","delivery_country","initial_factory_price"].includes(key)} type={["pickup_at","delivery_at"].includes(key) ? "datetime-local" : key === "factory_payment_due_at" ? "date" : ["tonnage","initial_factory_price","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "number" : "text"} min={["tonnage","required_capacity_tons","required_length_mm","required_width_mm","required_height_mm","required_pallet_capacity"].includes(key) ? "0" : key === "initial_factory_price" ? "250" : undefined} step={key === "initial_factory_price" ? "50" : ["tonnage","required_capacity_tons"].includes(key) ? "0.01" : undefined} value={factoryForm[key]} onChange={e => setFactoryForm(prev => ({ ...prev, [key]: e.target.value }))} style={{ ...fieldStyle, marginTop: "6px" }} />
               </label>)}
             </div>
             <p style={{ color: "#64748b", fontSize: "12px" }}>Fiyat 50 EUR katı olmalı ve 200 EUR üzerinde olmalıdır. Taşıyıcı fiyatı fabrika ekranında gösterilmez.</p>
@@ -2502,6 +2587,77 @@ const inputStyle = {
                 </div>
                 <p style={{ marginBottom: "6px" }}>{load.pickup_city}, {load.pickup_country} → {load.delivery_city}, {load.delivery_country}</p>
                 <p style={{ margin: "8px 0" }}>Fabrika fiyatı: <strong>{load.agreed_factory_price ?? load.current_factory_price ?? load.initial_factory_price ?? "—"} EUR</strong></p>
+                {load.factory_payment_due_at && <p style={{ margin: "6px 0", color: "#475569" }}>Fabrika ödeme vadesi: <strong>{load.factory_payment_due_at}</strong></p>}
+                {(load.pickup_customs_location || load.delivery_customs_location) && (
+                  <div style={{ marginTop: "10px", padding: "12px", background: "#f8fafc", borderRadius: "8px" }}>
+                    <strong>Gümrük adresleri</strong>
+                    {load.pickup_customs_location && <p style={{ margin: "6px 0" }}>Alış gümrüğü: {load.pickup_customs_location}</p>}
+                    {load.delivery_customs_location && <p style={{ margin: "6px 0" }}>Varış gümrüğü: {load.delivery_customs_location}</p>}
+                  </div>
+                )}
+                {(load.vehicle_type || load.required_capacity_tons != null || load.required_length_mm != null || load.required_width_mm != null || load.required_height_mm != null || load.required_pallet_capacity != null) && (
+                  <div style={{ marginTop: "10px", padding: "12px", background: "#f8fafc", borderRadius: "8px" }}>
+                    <strong>Araç gereksinimleri</strong>
+                    {load.vehicle_type && <p style={{ margin: "6px 0" }}>Araç tipi: {load.vehicle_type}</p>}
+                    {load.required_capacity_tons != null && <p style={{ margin: "6px 0" }}>Kapasite: {load.required_capacity_tons} ton</p>}
+                    {(load.required_length_mm != null || load.required_width_mm != null || load.required_height_mm != null) && <p style={{ margin: "6px 0" }}>Ölçüler (U × G × Y): {load.required_length_mm ?? "—"} × {load.required_width_mm ?? "—"} × {load.required_height_mm ?? "—"} mm</p>}
+                    {load.required_pallet_capacity != null && <p style={{ margin: "6px 0" }}>Palet kapasitesi: {load.required_pallet_capacity}</p>}
+                  </div>
+                )}
+                {load.load_status === "in_transit" && load.linked_load_id && (
+                  <div style={{ marginTop: "12px", padding: "14px", background: "#fffaf0", border: "1px solid #ead7ad", borderRadius: "9px" }}>
+                    <strong>Taşıma sırasında adres güncelleme</strong>
+                    <p style={{ color: "#64748b", fontSize: "12px" }}>Güncellediğiniz adresler atanan sürücü paneline iletilir.</p>
+                    {[
+                      ["pickup_customs_location", "Alış gümrük adresi"],
+                      ["delivery_customs_location", "Varış gümrük adresi"],
+                      ["delivery_address", "Son teslimat açık adresi"]
+                    ].map(([key, label]) => (
+                      <label key={key} style={{ display: "block", marginTop: "9px", fontSize: "12px", fontWeight: 700, color: "#475569" }}>
+                        {label}
+                        <textarea
+                          rows={2}
+                          value={factoryAddressEdits[load.id]?.[key] ?? load[key] ?? ""}
+                          onChange={e => setFactoryAddressEdits(prev => ({
+                            ...prev,
+                            [load.id]: { ...(prev[load.id] || {}), [key]: e.target.value }
+                          }))}
+                          style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: "5px", padding: "9px", border: "1px solid #d7deea", borderRadius: "7px" }}
+                        />
+                      </label>
+                    ))}
+                    <button type="button" disabled={factoryLoadsLoading} onClick={() => handleFactoryAddressUpdate(load)} style={{ marginTop: "12px", padding: "10px 16px", border: 0, borderRadius: "7px", background: "#155eef", color: "white", fontWeight: 700, cursor: "pointer" }}>
+                      Adresleri Güncelle
+                    </button>
+                  </div>
+                )}
+                <div style={{ marginTop: "12px" }}>
+                  <button
+                    type="button"
+                    disabled={factoryAddressHistory[load.id]?.loading}
+                    onClick={() => handleFactoryAddressHistory(load)}
+                    style={{ padding: "8px 12px", border: "1px solid #cbd5e1", borderRadius: "7px", background: "white", cursor: "pointer" }}
+                  >
+                    {factoryAddressHistory[load.id]?.loading ? "Geçmiş yükleniyor..." : "Adres değişiklik geçmişi"}
+                  </button>
+                  {factoryAddressHistory[load.id]?.error && (
+                    <p style={{ color: "#b42318" }}>{factoryAddressHistory[load.id].error}</p>
+                  )}
+                  {factoryAddressHistory[load.id]?.open && (
+                    <div style={{ marginTop: "8px", padding: "12px", background: "#f8fafc", borderRadius: "8px" }}>
+                      {!factoryAddressHistory[load.id].items?.length && <p>Henüz adres değişikliği kaydı yok.</p>}
+                      {(factoryAddressHistory[load.id].items || []).map((item, index) => (
+                        <div key={`${item.created_at}-${index}`} style={{ padding: "9px 0", borderBottom: "1px solid #e2e8f0" }}>
+                          <strong>{new Date(item.created_at).toLocaleString("tr-TR")}</strong>
+                          <p style={{ margin: "6px 0", fontSize: "12px", color: "#64748b" }}>Önceki adresler</p>
+                          <pre style={{ whiteSpace: "pre-wrap", fontSize: "12px" }}>{JSON.stringify(item.old_values, null, 2)}</pre>
+                          <p style={{ margin: "6px 0", fontSize: "12px", color: "#067647" }}>Yeni adresler</p>
+                          <pre style={{ whiteSpace: "pre-wrap", fontSize: "12px" }}>{JSON.stringify(item.new_values, null, 2)}</pre>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 {load.status === "published" && <p style={{ color: "#067647" }}>Yük Lunaris onayıyla taşıyıcılara listelenmiştir.</p>}
                 {load.status === "agreed" && <p style={{ color: "#067647" }}>Fiyat anlaşması tamamlandı. Lunaris yayın onayı bekleniyor.</p>}
                 {["submitted", "negotiating"].includes(load.status) && load.negotiation_turn === "factory" && (

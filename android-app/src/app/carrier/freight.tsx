@@ -36,6 +36,12 @@ type FreightLoad = {
   quickpay_enabled: boolean;
   quickpay_price: number | null;
   selected_payment_type: string | null;
+  vehicle_type: string | null;
+  required_capacity_tons: number | null;
+  required_length_mm: number | null;
+  required_width_mm: number | null;
+  required_height_mm: number | null;
+  required_pallet_capacity: number | null;
 };
 
 type Vehicle = {
@@ -390,6 +396,31 @@ export default function CarrierFreightScreen() {
                   <Text style={styles.value}>
                     {isEnglish ? 'Tonnage' : 'Tonaj'}: {load.tonnage ?? '—'} t
                   </Text>
+                  {(load.vehicle_type ||
+                    load.required_capacity_tons !== null ||
+                    load.required_length_mm !== null ||
+                    load.required_width_mm !== null ||
+                    load.required_height_mm !== null ||
+                    load.required_pallet_capacity !== null) && (
+                    <>
+                      <Text style={styles.label}>{isEnglish ? 'Vehicle requirements' : 'Araç gereksinimleri'}</Text>
+                      {load.vehicle_type ? (
+                        <Text style={styles.value}>{isEnglish ? 'Vehicle type' : 'Araç tipi'}: {load.vehicle_type}</Text>
+                      ) : null}
+                      {load.required_capacity_tons !== null ? (
+                        <Text style={styles.value}>{isEnglish ? 'Required capacity' : 'Gerekli kapasite'}: {load.required_capacity_tons} t</Text>
+                      ) : null}
+                      {(load.required_length_mm !== null || load.required_width_mm !== null || load.required_height_mm !== null) ? (
+                        <Text style={styles.value}>
+                          {isEnglish ? 'Dimensions (L × W × H)' : 'Ölçüler (U × G × Y)'}: {load.required_length_mm ?? '—'} × {load.required_width_mm ?? '—'} × {load.required_height_mm ?? '—'} mm
+                        </Text>
+                      ) : null}
+                      {load.required_pallet_capacity !== null ? (
+                        <Text style={styles.value}>{isEnglish ? 'Pallet capacity' : 'Palet kapasitesi'}: {load.required_pallet_capacity}</Text>
+                      ) : null}
+                    </>
+                  )}
+
                   <Text style={styles.label}>{isEnglish ? 'Pickup date' : 'Yükleme tarihi'}</Text>
                   <Text style={styles.value}>{formatDate(load.pickup_at)}</Text>
                   <Text style={styles.label}>{isEnglish ? 'Delivery date' : 'Teslim tarihi'}</Text>
