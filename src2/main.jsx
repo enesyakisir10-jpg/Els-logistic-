@@ -638,6 +638,12 @@ const [activePage, setActivePage] = useState("Genel Bakış");
   const [availabilityReports, setAvailabilityReports] = useState([]);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
+  const [availabilityVehicleId, setAvailabilityVehicleId] = useState("");
+  const [availabilityCountry, setAvailabilityCountry] = useState("");
+  const [availabilityCity, setAvailabilityCity] = useState("");
+  const [availabilityDate, setAvailabilityDate] = useState("");
+  const [availabilitySubmitBusy, setAvailabilitySubmitBusy] = useState(false);
+  const [availabilityNotice, setAvailabilityNotice] = useState("");
   const [drivers, setDrivers] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [documents, setDocuments] = useState([]);
@@ -1026,6 +1032,7 @@ const [activePage, setActivePage] = useState("Genel Bakış");
 
   useEffect(() => {
     if (!currentUser || activePage !== "Boş Araç Bildirimleri") return;
+    if (appRole === "carrier" && !carrierContext?.companyId) return;
 
     let alive = true;
 
@@ -1033,12 +1040,22 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       setAvailabilityLoading(true);
       setAvailabilityError("");
 
+      let reportQuery = supabase.from("vehicle_availability_reports").select(
+        "id, company_id, vehicle_id, country, city, available_date, created_at"
+      ).order("available_date", { ascending: true });
+
+      if (appRole === "carrier") {
+        reportQuery = reportQuery.eq("company_id", carrierContext.companyId);
+      }
+
       const [reportResult, vehicleResult, companyResult] = await Promise.all([
-        supabase.from("vehicle_availability_reports").select(
-          "id, company_id, vehicle_id, country, city, available_date, created_at"
-        ).order("available_date", { ascending: true }),
-        supabase.from("vehicles").select("id, plate_number"),
-        supabase.from("carrier_companies").select("id, company_name")
+        reportQuery,
+        appRole === "admin"
+          ? supabase.from("vehicles").select("id, plate_number")
+          : Promise.resolve({ data: vehicles, error: null }),
+        appRole === "admin"
+          ? supabase.from("carrier_companies").select("id, company_name")
+          : Promise.resolve({ data: [], error: null })
       ]);
 
       if (!alive) return;
@@ -1050,13 +1067,15 @@ const [activePage, setActivePage] = useState("Genel Bakış");
         return;
       }
 
-      const vehicles = new Map((vehicleResult.data || []).map(item => [item.id, item.plate_number]));
-      const companies = new Map((companyResult.data || []).map(item => [item.id, item.company_name]));
+      const vehicleMap = new Map((vehicleResult.data || []).map(item => [item.id, item.plate_number]));
+      const companyMap = new Map((companyResult.data || []).map(item => [item.id, item.company_name]));
 
       setAvailabilityReports((reportResult.data || []).map(report => ({
         ...report,
-        plate_number: vehicles.get(report.vehicle_id) || "-",
-        company_name: companies.get(report.company_id) || "-"
+        plate_number: vehicleMap.get(report.vehicle_id) || "-",
+        company_name: appRole === "carrier"
+          ? carrierContext?.companyName || "Kendi taşıma firmanız"
+          : companyMap.get(report.company_id) || "-"
       })));
       setAvailabilityLoading(false);
     }
@@ -1066,10 +1085,10 @@ const [activePage, setActivePage] = useState("Genel Bakış");
     return () => {
       alive = false;
     };
-  }, [currentUser, activePage]);
+  }, [currentUser, activePage, appRole, carrierContext, vehicles]);
 
   useEffect(() => {
-    const resourcePages = ["Genel Bakış", "Sürücüler", "Araçlar", "Belgeler", "Ödemeler"];
+    const resourcePages = ["Genel Bakış", "Sürücüler", "Araçlar", "Belgeler", "Ödemeler", "Boş Araç Bildirimleri"];
     if (!currentUser || !resourcePages.includes(activePage)) return;
 
     let alive = true;
@@ -1280,47 +1299,80 @@ const [activePage, setActivePage] = useState("Genel Bakış");
       }
 
       try {
-        const [
-          vehicleResult,
-          driverResult,
-          loadResult,
-          evidenceResult,
-          profileResult,
-          companyResult,
-          gpsResult
-        ] = await Promise.all([
-          supabase.from("vehicles").select(
-            "id, plate_number, trailer_plate, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
-          ),
-          supabase.from("drivers").select(
-            "id, profile_id, vehicle_id, company_id, active, gps_sharing_enabled"
-          ),
-          supabase.from("loads").select(
-            "id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, driver_id, vehicle_id, cargo_type, tonnage, agreed_price, currency, status, carrier_company_id, created_at, pickup_at, delivery_at"
-          ),
-          supabase.from("load_stage_evidence").select(
-            "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason"
-          ).order("uploaded_at", { ascending: false }),
-          supabase.from("profiles").select("id, full_name"),
-          supabase.from("carrier_companies").select("id, company_name"),
-          supabase.rpc("get_live_vehicle_locations")
-        ]);
+        let vehicleQuery = supabase.from("vehicles").select(
+          "id, plate_number, trailer_plate, length_mm, width_mm, height_mm, pallet_capacity, active, company_id, assigned_driver_id"
+        );
+        let driverQuery = supabase.from("drivers").select(
+          "id, profile_id, vehicle_id, company_id, active, gps_sharing_enabled"
+        );
+        let loadQuery = supabase.from("loads").select(
+          "id, load_number, pickup_address, delivery_address, pickup_city, delivery_city, driver_id, vehicle_id, cargo_type, tonnage, agreed_price, currency, status, carrier_company_id, created_at, pickup_at, delivery_at"
+        );
+
+        if (appRole === "carrier") {
+          if (!carrierContext?.companyId) {
+            throw new Error("Taşıyıcı şirket bilgisi bulunamadı.");
+          }
+          vehicleQuery = vehicleQuery.eq("company_id", carrierContext.companyId);
+          driverQuery = driverQuery.eq("company_id", carrierContext.companyId);
+          loadQuery = loadQuery.eq("carrier_company_id", carrierContext.companyId);
+        }
+
+        const [vehicleResult, driverResult, loadResult, gpsResult] =
+          await Promise.all([
+            vehicleQuery,
+            driverQuery,
+            loadQuery,
+            appRole === "carrier"
+              ? supabase.rpc("get_my_company_vehicle_locations")
+              : supabase.rpc("get_live_vehicle_locations")
+          ]);
 
         if (!alive) return;
 
-        const results = [
-          vehicleResult, driverResult, loadResult,
-          evidenceResult, profileResult, companyResult, gpsResult
-        ];
-        const failed = results.find(result => result.error);
-        if (failed) {
-          setTrackingError("Araç takip verileri yüklenemedi: " + failed.error.message);
+        const firstResults = [vehicleResult, driverResult, loadResult, gpsResult];
+        const firstFailed = firstResults.find(result => result.error);
+        if (firstFailed) {
+          setTrackingError("Araç takip verileri yüklenemedi: " + firstFailed.error.message);
           return;
         }
 
         const vehicles = vehicleResult.data || [];
         const drivers = driverResult.data || [];
         const loads = loadResult.data || [];
+        const loadIds = loads.map(load => load.id);
+        const profileIds = [...new Set(drivers.map(driver => driver.profile_id).filter(Boolean))];
+
+        const evidenceQuery = loadIds.length
+          ? supabase.from("load_stage_evidence").select(
+              "id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason"
+            ).in("load_id", loadIds).order("uploaded_at", { ascending: false })
+          : Promise.resolve({ data: [], error: null });
+
+        const profileQuery = profileIds.length
+          ? supabase.from("profiles").select("id, full_name").in("id", profileIds)
+          : Promise.resolve({ data: [], error: null });
+
+        let companyQuery = supabase.from("carrier_companies").select("id, company_name");
+        if (appRole === "carrier") {
+          companyQuery = companyQuery.eq("id", carrierContext.companyId);
+        }
+
+        const [evidenceResult, profileResult, companyResult] = await Promise.all([
+          evidenceQuery,
+          profileQuery,
+          companyQuery
+        ]);
+
+        if (!alive) return;
+
+        const secondResults = [evidenceResult, profileResult, companyResult];
+        const secondFailed = secondResults.find(result => result.error);
+        if (secondFailed) {
+          setTrackingError("Araç takip detayları yüklenemedi: " + secondFailed.error.message);
+          return;
+        }
+
         const evidence = evidenceResult.data || [];
         const profiles = new Map(
           (profileResult.data || []).map(item => [item.id, item.full_name])
@@ -2086,41 +2138,23 @@ function removeCarrierVehicle(id, index) {
 
     setFactoryTrackingLoading(true);
     try {
-      let load = trackingData.loads.find(item =>
-        String(item.load_number || "").trim().toLocaleLowerCase("tr-TR") === query
-      );
+      const { data, error } = await supabase.rpc("secure_lun_tracking_lookup", {
+        p_load_number: factoryLoadNumber.trim()
+      });
 
-      if (!load) {
-        const { data, error } = await supabase
-          .from("loads")
-          .select("*")
-          .ilike("load_number", query)
-          .maybeSingle();
+      if (error) throw error;
+      if (!data?.load) throw new Error("Bu yük numarasıyla eşleşen kayıt bulunamadı.");
 
-        if (error) throw error;
-        if (!data) throw new Error("Bu yük numarasıyla eşleşen kayıt bulunamadı.");
-
-        const { data: evidence, error: evidenceError } = await supabase
-          .from("load_stage_evidence")
-          .select("id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason")
-          .eq("load_id", data.id)
-          .order("uploaded_at", { ascending: false });
-
-        if (evidenceError) throw evidenceError;
-        load = { ...data, evidence: evidence || [] };
-      }
-
-      const vehicle = trackingData.vehicles.find(item => item.id === load.vehicle_id) || null;
-      const location = vehicle
-        ? trackingData.locations.find(item => item.vehicle_id === vehicle.id) || null
-        : null;
+      const load = data.load;
+      const vehicle = data.vehicle || null;
+      const location = data.location || null;
 
       setFactoryTracking({
         load,
         vehicle,
         driver: load.driver_name ? { full_name: load.driver_name } : null,
         gps: load.status === "in_transit" && vehicle?.gps_sharing_enabled ? location : null,
-        documents: (load.evidence || []).filter(item => item.review_status === "approved")
+        documents: (data.evidence || []).filter(item => item.review_status === "approved")
       });
     } catch (error) {
       setFactoryTrackingError(error?.message || "Yük sorgulanamadı.");
@@ -2272,6 +2306,11 @@ function removeCarrierVehicle(id, index) {
     setAppRole(null);
     setFactoryContext(null);
     setFactoryLoads([]);
+    setFactoryTracking(null);
+    setFactoryLoadNumber("");
+    setFactoryTrackingError("");
+    setFactoryTrackingLoading(false);
+    setFactoryGpsVisible(false);
     setLoginPassword("");
     setActivePage("Genel Bakış");
   }
@@ -2293,24 +2332,15 @@ function removeCarrierVehicle(id, index) {
       String(load.load_number || "").trim().toLocaleLowerCase("tr-TR") === query
     );
 
-    if (!found) {
+    if (!found && appRole !== "carrier") {
       try {
-        const { data, error } = await supabase
-          .from("loads")
-          .select("*")
-          .ilike("load_number", query)
-          .maybeSingle();
+        const { data, error } = await supabase.rpc("secure_lun_tracking_lookup", {
+          p_load_number: loadSearchQuery.trim()
+        });
 
         if (error) throw error;
-        if (data) {
-          const { data: evidence, error: evidenceError } = await supabase
-            .from("load_stage_evidence")
-            .select("id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason")
-            .eq("load_id", data.id)
-            .order("uploaded_at", { ascending: false });
-
-          if (evidenceError) throw evidenceError;
-          found = { ...data, evidence: evidence || [] };
+        if (data?.load) {
+          found = { ...data.load, evidence: data.evidence || [] };
           setTrackingData(previous => ({
             ...previous,
             loads: [...previous.loads.filter(item => item.id !== found.id), found]
@@ -2396,26 +2426,6 @@ const inputStyle = {
     cursor: "pointer"
   };
 
-  if (authLoading) {
-    return (
-      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f3f5f9", fontFamily: "Arial, sans-serif" }}>
-        <p>ELS güvenli oturum kontrolü yapılıyor...</p>
-      </div>
-    );
-  }
-
-  if (!currentUser) {
-    const factoryGps = factoryTracking?.gps;
-    const factoryMapLocations = factoryGps ? [{
-      vehicle_id: "factory-tracking",
-      plate_number: factoryTracking?.vehicle?.plate_number || "Araç",
-      driver_name: factoryTracking?.driver?.full_name || "Sürücü bilgisi yok",
-      company_name: "LUNARIS GROUP",
-      latitude: factoryGps.latitude,
-      longitude: factoryGps.longitude,
-      recorded_at: factoryGps.recorded_at
-    }] : [];
-
     const factoryStatusLabels = {
       created: "Yeni oluşturuldu",
       assigned: "Taşıyıcıya atandı",
@@ -2435,6 +2445,26 @@ const inputStyle = {
       unloading_photo: "Boşaltma fotoğrafı",
       signed_cmr: "İmzalı CMR"
     };
+
+  if (authLoading) {
+    return (
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f3f5f9", fontFamily: "Arial, sans-serif" }}>
+        <p>ELS güvenli oturum kontrolü yapılıyor...</p>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    const factoryGps = factoryTracking?.gps;
+    const factoryMapLocations = factoryGps ? [{
+      vehicle_id: "factory-tracking",
+      plate_number: factoryTracking?.vehicle?.plate_number || "Araç",
+      driver_name: factoryTracking?.driver?.full_name || "Sürücü bilgisi yok",
+      company_name: "LUNARIS GROUP",
+      latitude: factoryGps.latitude,
+      longitude: factoryGps.longitude,
+      recorded_at: factoryGps.recorded_at
+    }] : [];
 
     return (
       <div style={{
@@ -3226,7 +3256,7 @@ const inputStyle = {
           EUROPE LOGISTIC SERVICE
         </div>
 
-        {menu.filter(item => appRole === "admin" ? true : appRole === "carrier" ? ["Genel Bakış", "Taşımalar", "Lunaris Freight", "Sürücüler", "Araçlar", "Araç Takip", "Boş Araç Bildirimleri", "Belgeler", "Ödemeler"].includes(item) : item !== "Fabrika Yönetimi").map(item => (
+        {menu.filter(item => appRole === "admin" ? true : appRole === "carrier" ? (["Genel Bakış", "Taşımalar", "Lunaris Freight", "Sürücüler", "Araçlar", "Araç Takip"].includes(item) || (item === "Boş Araç Bildirimleri" && [1, 2].includes(Number(carrierContext?.carrierLevel)))) : item !== "Fabrika Yönetimi").map(item => (
           <button
             key={item}
             onClick={() => {
@@ -4723,6 +4753,81 @@ const inputStyle = {
           <div style={{ padding: "20px" }}>
             <h2 style={{ color: "#D9A441", marginBottom: "6px" }}>Boş Araç Bildirimleri</h2>
             <p style={{ color: "#94a3b8", marginTop: 0 }}>Firmaların bildirdiği tahmini araç müsaitlik tarihleri.</p>
+            {appRole === "carrier" && [1, 2].includes(Number(carrierContext?.carrierLevel)) && (
+              <form
+                onSubmit={async event => {
+                  event.preventDefault();
+                  if (!carrierContext?.companyId || !availabilityVehicleId || !availabilityCountry.trim() || !availabilityCity.trim() || !availabilityDate) {
+                    setAvailabilityError("Lütfen araç, ülke, şehir ve müsaitlik tarihini doldurun.");
+                    return;
+                  }
+                  setAvailabilitySubmitBusy(true);
+                  setAvailabilityError("");
+                  setAvailabilityNotice("");
+                  try {
+                    const { error } = await supabase.from("vehicle_availability_reports").insert({
+                      company_id: carrierContext.companyId,
+                      vehicle_id: availabilityVehicleId,
+                      country: availabilityCountry.trim(),
+                      city: availabilityCity.trim(),
+                      available_date: availabilityDate
+                    });
+                    if (error) throw error;
+                    const selectedVehicle = vehicles.find(vehicle => vehicle.id === availabilityVehicleId);
+                    setAvailabilityReports(previous => [{
+                      id: `local-${Date.now()}`,
+                      company_id: carrierContext.companyId,
+                      vehicle_id: availabilityVehicleId,
+                      plate_number: selectedVehicle?.plate_number || "-",
+                      company_name: carrierContext.companyName || "Kendi taşıma firmanız",
+                      country: availabilityCountry.trim(),
+                      city: availabilityCity.trim(),
+                      available_date: availabilityDate
+                    }, ...previous]);
+                    setAvailabilityVehicleId("");
+                    setAvailabilityCountry("");
+                    setAvailabilityCity("");
+                    setAvailabilityDate("");
+                    setAvailabilityNotice("Boş araç bildiriminiz başarıyla gönderildi.");
+                  } catch (error) {
+                    setAvailabilityError("Bildirim gönderilemedi: " + (error.message || "Bilinmeyen hata"));
+                  } finally {
+                    setAvailabilitySubmitBusy(false);
+                  }
+                }}
+                style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: "12px", padding: "18px", marginBottom: "18px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "12px" }}
+              >
+                <label style={{ display: "grid", gap: "6px", color: "#334155", fontWeight: 700, fontSize: "13px" }}>
+                  Araç plakası
+                  <select required value={availabilityVehicleId} onChange={event => setAvailabilityVehicleId(event.target.value)} style={{ padding: "11px", border: "1px solid #cbd5e1", borderRadius: "8px", background: "#fff" }}>
+                    <option value="">Kayıtlı araç seçin</option>
+                    {vehicles.filter(vehicle => vehicle.active).map(vehicle => (
+                      <option key={vehicle.id} value={vehicle.id}>{vehicle.plate_number}</option>
+                    ))}
+                  </select>
+                </label>
+                <label style={{ display: "grid", gap: "6px", color: "#334155", fontWeight: 700, fontSize: "13px" }}>
+                  Ülke
+                  <input required value={availabilityCountry} onChange={event => setAvailabilityCountry(event.target.value)} placeholder="Örn. Almanya" style={{ padding: "11px", border: "1px solid #cbd5e1", borderRadius: "8px" }} />
+                </label>
+                <label style={{ display: "grid", gap: "6px", color: "#334155", fontWeight: 700, fontSize: "13px" }}>
+                  Şehir
+                  <input required value={availabilityCity} onChange={event => setAvailabilityCity(event.target.value)} placeholder="Örn. Köln" style={{ padding: "11px", border: "1px solid #cbd5e1", borderRadius: "8px" }} />
+                </label>
+                <label style={{ display: "grid", gap: "6px", color: "#334155", fontWeight: 700, fontSize: "13px" }}>
+                  Müsait olacağı tarih
+                  <input required type="date" value={availabilityDate} onChange={event => setAvailabilityDate(event.target.value)} style={{ padding: "11px", border: "1px solid #cbd5e1", borderRadius: "8px" }} />
+                </label>
+                <div style={{ display: "flex", alignItems: "end" }}>
+                  <button type="submit" disabled={availabilitySubmitBusy || vehicles.filter(vehicle => vehicle.active).length === 0} style={{ width: "100%", padding: "12px 18px", border: 0, borderRadius: "8px", background: "#D9A441", color: "#172033", fontWeight: 800, cursor: availabilitySubmitBusy ? "wait" : "pointer" }}>
+                    {availabilitySubmitBusy ? "Gönderiliyor..." : "Boş Araç Bildir"}
+                  </button>
+                </div>
+                {vehicles.filter(vehicle => vehicle.active).length === 0 && <p style={{ color: "#b45309", gridColumn: "1 / -1", margin: 0 }}>Bildirilecek aktif kayıtlı aracınız bulunmuyor.</p>}
+              </form>
+            )}
+            {availabilityNotice && <p style={{ color: "#15803d", fontWeight: 700 }}>{availabilityNotice}</p>}
+            {appRole === "carrier" && ![1, 2].includes(Number(carrierContext?.carrierLevel)) && <p style={{ color: "#b45309" }}>Bu özellik yalnızca Seviye 1 ve Seviye 2 taşıyıcı firmalara açıktır.</p>}
             {availabilityLoading ? (
               <p>Bildirimler yükleniyor...</p>
             ) : availabilityError ? (
