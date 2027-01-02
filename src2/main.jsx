@@ -2086,12 +2086,28 @@ function removeCarrierVehicle(id, index) {
 
     setFactoryTrackingLoading(true);
     try {
-      const load = trackingData.loads.find(item =>
+      let load = trackingData.loads.find(item =>
         String(item.load_number || "").trim().toLocaleLowerCase("tr-TR") === query
       );
 
       if (!load) {
-        throw new Error("Bu yük numarasıyla eşleşen kayıt bulunamadı.");
+        const { data, error } = await supabase
+          .from("loads")
+          .select("*")
+          .ilike("load_number", query)
+          .maybeSingle();
+
+        if (error) throw error;
+        if (!data) throw new Error("Bu yük numarasıyla eşleşen kayıt bulunamadı.");
+
+        const { data: evidence, error: evidenceError } = await supabase
+          .from("load_stage_evidence")
+          .select("id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason")
+          .eq("load_id", data.id)
+          .order("uploaded_at", { ascending: false });
+
+        if (evidenceError) throw evidenceError;
+        load = { ...data, evidence: evidence || [] };
       }
 
       const vehicle = trackingData.vehicles.find(item => item.id === load.vehicle_id) || null;
@@ -2260,7 +2276,7 @@ function removeCarrierVehicle(id, index) {
     setActivePage("Genel Bakış");
   }
 
-  function searchTrackingLoad(event) {
+  async function searchTrackingLoad(event) {
     event.preventDefault();
     const query = loadSearchQuery.trim().toLocaleLowerCase("tr-TR");
 
@@ -2273,9 +2289,40 @@ function removeCarrierVehicle(id, index) {
       return;
     }
 
-    const found = trackingData.loads.find(load =>
+    let found = trackingData.loads.find(load =>
       String(load.load_number || "").trim().toLocaleLowerCase("tr-TR") === query
     );
+
+    if (!found) {
+      try {
+        const { data, error } = await supabase
+          .from("loads")
+          .select("*")
+          .ilike("load_number", query)
+          .maybeSingle();
+
+        if (error) throw error;
+        if (data) {
+          const { data: evidence, error: evidenceError } = await supabase
+            .from("load_stage_evidence")
+            .select("id, load_id, driver_id, stage, evidence_type, file_path, uploaded_at, review_status, rejection_reason")
+            .eq("load_id", data.id)
+            .order("uploaded_at", { ascending: false });
+
+          if (evidenceError) throw evidenceError;
+          found = { ...data, evidence: evidence || [] };
+          setTrackingData(previous => ({
+            ...previous,
+            loads: [...previous.loads.filter(item => item.id !== found.id), found]
+          }));
+        }
+      } catch (error) {
+        setTrackingSearchMessage("Yük sorgulanamadı: " + (error?.message || String(error)));
+        setSearchedLoadId(null);
+        setExpandedEvidenceLoadId(null);
+        return;
+      }
+    }
 
     if (found) {
       setSearchedLoadId(found.id);
